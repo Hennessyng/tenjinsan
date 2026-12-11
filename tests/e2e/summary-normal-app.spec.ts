@@ -88,9 +88,10 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
     }
     // When: unsupported envelopes and empty input are refused before any book transmission.
     const beforeRefusal = fixture.counts()
+    // One 12,000-character legacy window exceeds the byte limit in UTF-8, even before framing.
     const large = await importProcessBook(page, fixture, {
       format: "txt",
-      body: Buffer.from("Oversized synthetic notes. ".repeat(1800)),
+      body: Buffer.from("あ".repeat(12_000)),
     })
     expect(large.response.status()).toBe(202)
     const largeRevision = z
@@ -112,26 +113,31 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
       attempts: beforeRefusal.attempts,
       grants: beforeRefusal.grants,
     })
-    const strictDraft = await page.request.post(
+    const legacyDraft = await page.request.post(
       `${fixture.origin}/api/study-setup/${largeRevision}`,
       {
         headers: { origin: fixture.origin },
         data: { provider: "chatgpt-subscription", model: "study-model" },
       },
     )
-    expect(strictDraft.status()).toBe(201)
-    const strictId = z.object({ setupId: z.string() }).parse(await strictDraft.json()).setupId
-    const strict = await page.request.post(
-      `${fixture.origin}/api/study-setup/${largeRevision}/${strictId}`,
-      {
-        headers: { origin: fixture.origin },
-        data: { decision: "send" },
+    expect(legacyDraft.status()).toBe(201)
+    const { setupId } = z.object({ setupId: z.string() }).parse(await legacyDraft.json())
+    const setupUrl = `${fixture.origin}/api/study-setup/${largeRevision}/${setupId}`
+    expect(await (await page.request.get(setupUrl)).json()).toMatchObject({
+      setup: {
+        analysis: { analysisPromptVersion: "analysis-1", analysisSchemaVersion: "analysis-1" },
       },
-    )
-    expect(strict.status()).toBe(422)
-    expect(await strict.json()).toMatchObject({
-      coverage: { reason: "capacity-unknown", transmission: "not-sent" },
     })
+    const beforeLegacySend = fixture.counts()
+    const legacy = await page.request.post(setupUrl, {
+      headers: { origin: fixture.origin },
+      data: { decision: "send" },
+    })
+    expect(legacy.status()).toBe(422)
+    expect(await legacy.json()).toMatchObject({
+      coverage: { reason: "request-byte-limit", transmission: "not-sent" },
+    })
+    expect(fixture.counts()).toEqual(beforeLegacySend)
     const wire = await fixture.requests()
     expect(wire).toHaveLength(2)
     expectProcessSourceCoverage(
@@ -143,11 +149,11 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
     expect(JSON.stringify(wire)).not.toMatch(/OMITTED_SCRIPT_SENTINEL|OMITTED_APPENDIX_SENTINEL/)
     await expect(page.getByRole("heading", { name: "Your sources", exact: true })).toBeVisible()
     const beforeRestart = fixture.counts()
+    const activityBeforeRestart = await fixture.activity()
     await fixture.restartDisconnected()
     expect(fixture.generations).toHaveLength(2)
     expect(fixture.generations[1]?.api).not.toBe(fixture.generations[0]?.api)
     expect(fixture.generations[1]?.worker).not.toBe(fixture.generations[0]?.worker)
-    const activityAtReopen = await fixture.activity()
     const postsAtReopen = browserPosts.length
     const consoleAtReopen = consoleErrors.length
     // Then: the real restarted application serves the same summaries without connection access or regeneration.
@@ -199,7 +205,7 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
     expect(
       browserPosts.slice(postsAtReopen).every((path) => path === "/api/library-selection"),
     ).toBe(true)
-    expect(await fixture.activity()).toEqual(activityAtReopen)
+    expect(await fixture.activity()).toEqual(activityBeforeRestart)
     expect(await fixture.requests()).toHaveLength(2)
     expect(fixture.counts()).toEqual(beforeRestart)
     expect(errors).toEqual([])
