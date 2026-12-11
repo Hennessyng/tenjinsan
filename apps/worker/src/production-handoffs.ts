@@ -1,4 +1,9 @@
-import { analysisCacheKey, type Job, type TransmissionGrant } from "@reading-studio/contracts"
+import {
+  APP_SUMMARY_POLICY,
+  analysisCacheKey,
+  type Job,
+  type TransmissionGrant,
+} from "@reading-studio/contracts"
 import { BookMapPipeline } from "@reading-studio/generation"
 import { advanceLessonStage, saveGenerationStage } from "@reading-studio/generation/provider-stages"
 import {
@@ -44,6 +49,7 @@ export function advanceQuestionHandoff(
 ): void {
   const providerAccess = typeof access === "boolean" ? { localSubscriptions: access } : access
   const setup = storage.sources.getSetup(grant.setupRevisionId)
+  if (setup?.analysis.analysisPromptVersion === APP_SUMMARY_POLICY.version) return
   try {
     if (
       !setup ||

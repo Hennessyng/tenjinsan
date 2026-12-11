@@ -23,6 +23,7 @@ export class SourceRequestError extends Error {
   constructor(
     readonly status: number,
     readonly refusal?: "provider-unavailable" | "connection-changed",
+    readonly code: string | null = null,
   ) {
     super(`Source request failed (${status})`)
   }
@@ -60,14 +61,11 @@ export async function sourceCommand<T>(
     ...(signal ? { signal } : {}),
   })
   if (!response.ok) {
+    const body: unknown = await response.json().catch((error: unknown) => {
+      if (error instanceof SyntaxError) return null
+      throw error
+    })
     if (response.status === 409 || response.status === 503) {
-      let body: unknown
-      try {
-        body = await response.json()
-      } catch (error) {
-        if (error instanceof SyntaxError) throw new SourceRequestError(response.status)
-        throw error
-      }
       const refusal = z
         .object({
           error: z.enum([
@@ -84,13 +82,19 @@ export async function sourceCommand<T>(
             refusal.data.error === "provider-unavailable"
             ? "provider-unavailable"
             : "connection-changed",
+          refusal.data.error,
         )
     }
     if (response.status === 422) {
-      const failure = SourcePreparationFailure.safeParse(await response.json())
+      const failure = SourcePreparationFailure.safeParse(body)
       if (failure.success) throw new SourcePreparationError(failure.data)
     }
-    throw new SourceRequestError(response.status)
+    const detail = z.object({ error: z.string() }).safeParse(body)
+    throw new SourceRequestError(
+      response.status,
+      undefined,
+      detail.success ? detail.data.error : null,
+    )
   }
   return schema.parse(await response.json())
 }

@@ -2,6 +2,7 @@ import { fixtureOutlineProvider } from "@reading-studio/generation/outline"
 import { queueGenerationStage } from "@reading-studio/generation/provider-stages"
 import type { VerifiedRouteCapacity } from "@reading-studio/providers"
 import type { Storage } from "@reading-studio/storage"
+import { configureAppSummaries } from "./app-summary.ts"
 import { createApp } from "./app.ts"
 import type { ServerConfig } from "./config.ts"
 import { productionIntake } from "./intake.ts"
@@ -23,6 +24,8 @@ export function createProductionApplication(input: ProductionApplication) {
   const { storage, config, privateRoot } = input
   const synthetic = input.syntheticMode ?? false
   return createApp({
+    configurePrivateApi: (app) =>
+      configureAppSummaries(app, storage, localSubscriptionAccess(config.host, config)),
     serverHost: config.host,
     ...(input.assets ? { studioAssets: input.assets } : {}),
     reviewStorage: storage,

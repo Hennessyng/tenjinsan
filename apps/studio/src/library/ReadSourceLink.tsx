@@ -8,9 +8,11 @@ let active: AbortController | null = null
 export function ReadSourceLink({
   revision,
   children,
+  view = "source",
 }: {
   readonly revision: string
   readonly children: ReactNode
+  readonly view?: "source" | "summary"
 }): ReactElement {
   const { locale, t } = useLanguage()
   const [busy, setBusy] = useState(false)
@@ -24,7 +26,7 @@ export function ReadSourceLink({
       operation.current?.abort()
     }
   }, [])
-  const href = `/sources/${encodeURIComponent(revision)}`
+  const href = `/sources/${encodeURIComponent(revision)}${view === "summary" ? "/summary" : ""}`
   async function open(): Promise<void> {
     if (active || !mounted.current) return
     const controller = new AbortController()

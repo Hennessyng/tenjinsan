@@ -148,7 +148,7 @@ export function roomAt(url: URL): LibraryRoom | null {
   const prefix = url.pathname.split("/")[1]
   const routes: Readonly<Record<string, RoomId>> = {
     imports: "accession",
-    sources: url.pathname.includes("/setup") ? "lending" : "accession",
+    sources: url.pathname.split("/")[3] === "setup" ? "lending" : "accession",
     interviews: "reference",
     briefs: "reading",
     outlines: "catalogue",

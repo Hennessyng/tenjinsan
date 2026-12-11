@@ -43,6 +43,9 @@ const SourceRoutes = lazy(() =>
 const SetupRoutes = lazy(() =>
   import("./study-setup/SetupRoutes.tsx").then(({ SetupRoutes }) => ({ default: SetupRoutes })),
 )
+const SummaryRoutes = lazy(() =>
+  import("./summaries/SummaryRoutes.tsx").then(({ SummaryRoutes }) => ({ default: SummaryRoutes })),
+)
 
 function LoadingStudio(): ReactElement {
   const { t } = useLanguage()
@@ -69,6 +72,7 @@ function WorkspaceApp(): ReactElement {
   if (/^\/briefs\/[^/]+$/.test(path)) return <BriefRoutes />
   if (path === "/interviews" || /^\/interviews\/[^/]+$/.test(path)) return <InterviewRoutes />
   if (/^\/sources\/[^/]+\/setup(?:\/[^/]+)?$/.test(path)) return <SetupRoutes />
+  if (/^\/sources\/[^/]+\/summary(?:\/[^/]+)?$/.test(path)) return <SummaryRoutes />
   return <p>{t("app.selectRoom")}</p>
 }
 
@@ -100,7 +104,7 @@ export function App(): ReactElement {
         <LibraryShell>
           {() => (
             <Suspense fallback={<LoadingStudio />}>
-              <WorkspaceApp key={window.location.href} />
+              <WorkspaceApp key={`${window.location.pathname}${window.location.search}`} />
             </Suspense>
           )}
         </LibraryShell>
