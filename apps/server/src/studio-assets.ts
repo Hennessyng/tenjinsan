@@ -10,7 +10,7 @@ export type StudioAssets = {
 }
 
 const studioPath =
-  /^\/(?:jobs|imports|sources(?:\/[^/]+(?:\/setup(?:\/[^/]+)?)?)?|interviews(?:\/[^/]+)?|briefs\/[^/]+|outlines\/[^/]+|evidence\/[^/]+(?:\/[^/]+)?|publications\/[^/]+|revisions\/[^/]+)$/u
+  /^\/(?:jobs|imports|sources(?:\/[^/]+(?:\/(?:setup|summary)(?:\/[^/]+)?)?)?|interviews(?:\/[^/]+)?|briefs\/[^/]+|outlines\/[^/]+|evidence\/[^/]+(?:\/[^/]+)?|publications\/[^/]+|revisions\/[^/]+)$/u
 const legacyOutputPath = /^\/publications\/[^/]+\/outputs\/[^/]+$/u
 
 export function configureRoomOwnerGuards(

@@ -223,14 +223,18 @@ export class JobOperations {
   }
 
   private cancel(loaded: LoadedJob): JobRecord {
-    const job = cancelledJob(loaded)
-    const run = this.state.loadRun(job.runId)
+    const run = this.state.loadRun(loaded.record.runId)
     const latestAttemptRow = this.state.context.db
       .select()
       .from(externalAttempts)
-      .where(eq(externalAttempts.runId, job.runId))
+      .where(eq(externalAttempts.runId, run.id))
       .orderBy(desc(externalAttempts.reservation))
       .get()
+    const job = cancelledJob(
+      latestAttemptRow?.state === "dispatching" || latestAttemptRow?.state === "outcome_unknown"
+        ? { ...loaded, record: { ...loaded.record, usage: { kind: "unknown" } } }
+        : loaded,
+    )
     if (latestAttemptRow?.state === "dispatching") {
       const attempt = this.state.loadAttempt(latestAttemptRow.id)
       if (attempt.state !== "dispatching") {

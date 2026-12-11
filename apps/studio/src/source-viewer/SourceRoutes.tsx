@@ -1,38 +1,14 @@
 import type { ReactElement } from "react"
-import { useContext, useEffect, useState } from "react"
-import type { z } from "zod"
+import { useContext, useEffect } from "react"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
 import { LibraryFrameContext } from "../library/LibraryShell.tsx"
 import { ReadSourceLink } from "../library/ReadSourceLink.tsx"
-import { Library, Reader, SourceRequestError, sourceRequest } from "./client.ts"
+import { Reader } from "./client.ts"
 import { SourceDetails, sourceLocation } from "./SourceDetails.tsx"
+import { SourceLibrary } from "./SourceLibrary.tsx"
+import { useSource } from "./useSource.ts"
 
 const headingTags = ["p", "h1", "h2", "h3", "h4", "h5", "h6"] as const
-
-type Load<T> =
-  | { readonly kind: "loading" }
-  | { readonly kind: "ready"; readonly value: T }
-  | { readonly kind: "error"; readonly status: number }
-
-function useSource<T>(path: string, schema: z.ZodType<T>): Load<T> {
-  const [state, setState] = useState<Load<T>>({ kind: "loading" })
-  useEffect(() => {
-    const controller = new AbortController()
-    setState({ kind: "loading" })
-    sourceRequest(path, schema, controller.signal).then(
-      (value) => setState({ kind: "ready", value }),
-      (error: unknown) => {
-        if (controller.signal.aborted) return
-        setState({
-          kind: "error",
-          status: error instanceof SourceRequestError ? error.status : 500,
-        })
-      },
-    )
-    return () => controller.abort()
-  }, [path, schema])
-  return state
-}
 
 export function SourceFrame({ children }: { readonly children: ReactElement }): ReactElement {
   const { t } = useLanguage()
@@ -76,66 +52,6 @@ function MissingSource(): ReactElement {
   )
 }
 
-function SourceLibrary(): ReactElement {
-  const { t } = useLanguage()
-  const state = useSource("/api/source-library", Library)
-  if (state.kind === "loading")
-    return (
-      <p className="workspace-loading" role="status">
-        {t("source.library.loading")}
-      </p>
-    )
-  if (state.kind === "error") return <p role="alert">{t("source.library.error")}</p>
-  const { documents, pending } = state.value
-  return (
-    <>
-      <p className="eyebrow">{t("source.library.eyebrow")}</p>
-      <h1>{t("source.library.title")}</h1>
-      <p>{t("source.library.intro")}</p>
-      {pending.length > 0 && (
-        <section className="intake-status-paper" aria-labelledby="pending-imports-title">
-          <h2 id="pending-imports-title">{t("source.library.pending.title")}</h2>
-          <ul className="pending-imports">
-            {pending.map((receipt) => (
-              <li key={receipt.id}>
-                <code>{receipt.id}</code>
-                <p>{t("source.library.pending.bytes", { bytes: receipt.bytes })}</p>
-                <div className="pending-import-status">
-                  <strong className="intake-stamp">{t("source.library.pending.queued")}</strong>
-                  <strong className="intake-stamp intake-stamp-waiting">
-                    {t("source.library.pending.notReadable")}
-                  </strong>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {documents.length === 0 ? (
-        <p className="workspace-empty">{t("source.library.empty")}</p>
-      ) : (
-        <ul>
-          {documents.map(({ edition, normalization }) => (
-            <li key={normalization.id}>
-              <ReadSourceLink revision={normalization.id}>{edition.title}</ReadSourceLink>
-              <p>
-                {t("source.library.coverage", {
-                  coverage: t(
-                    normalization.coverage === "complete"
-                      ? "source.coverage.complete"
-                      : "source.coverage.partial",
-                  ),
-                })}
-              </p>
-              <small>{t("source.library.revision", { id: normalization.id })}</small>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
-  )
-}
-
 function SourceReader({ revision }: { readonly revision: string }): ReactElement {
   const { t } = useLanguage()
   const state = useSource(
@@ -166,6 +82,11 @@ function SourceReader({ revision }: { readonly revision: string }): ReactElement
     <>
       <p className="eyebrow">{t("source.reader.eyebrow")}</p>
       <h1>{edition.title}</h1>
+      <p>
+        <ReadSourceLink revision={normalization.id} view="summary">
+          {t("summary.nav")}
+        </ReadSourceLink>
+      </p>
       <p>
         <a href={`${base}/setup`}>{t("source.reader.setup")}</a>
       </p>

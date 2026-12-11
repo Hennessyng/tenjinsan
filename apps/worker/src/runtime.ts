@@ -25,7 +25,7 @@ export type LocalStageContext = {
 export type StageHandler =
   | {
       readonly kind: "structured"
-      readonly runner: ProviderRunner
+      readonly runner: Pick<ProviderRunner, "execute">
       readonly request: StructuredStage
     }
   | {

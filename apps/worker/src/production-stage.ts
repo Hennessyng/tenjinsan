@@ -1,4 +1,9 @@
-import { isSubscriptionProvider, type Job } from "@reading-studio/contracts"
+import {
+  APP_SUMMARY_POLICY,
+  AppSummaryOutput,
+  isSubscriptionProvider,
+  type Job,
+} from "@reading-studio/contracts"
 import { BookMapPipeline } from "@reading-studio/generation"
 import { generationStage, saveGenerationStage } from "@reading-studio/generation/provider-stages"
 import {
@@ -8,6 +13,7 @@ import {
   ProviderRunner,
   preflightSubscription,
 } from "@reading-studio/providers"
+import { AppSummaryRunner } from "./app-summary-runner.ts"
 import { questionsStage, saveQuestions } from "./production-questions.ts"
 import type { StageHandler } from "./runtime.ts"
 
@@ -23,6 +29,12 @@ export async function resolveProductionStage(
     setup.analysis.destination?.executionPolicy !== "tool-managed-v1"
   )
     throw new ProviderError("route-re-review-required")
+  if (job.promptVersion === APP_SUMMARY_POLICY.version)
+    return {
+      kind: "structured",
+      runner: new AppSummaryRunner(options),
+      request: { schema: AppSummaryOutput, instruction: APP_SUMMARY_POLICY.version },
+    }
   await preflightSubscription(options, job)
   const runner = new ProviderRunner({
     ...options,

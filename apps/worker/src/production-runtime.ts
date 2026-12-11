@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { APP_SUMMARY_POLICY } from "@reading-studio/contracts"
 import { BookMapPipeline } from "@reading-studio/generation"
 import {
   advanceLessonStage,
@@ -156,9 +157,12 @@ export async function runProductionWorker(
           installationId: job.grant.installationId,
           ...(capacity ? { capacity } : {}),
         }
+        const version = storage.sources.getSetup(job.setupRevisionId)?.analysis
+          .analysisPromptVersion
         if (
-          storage.sources.getSetup(job.setupRevisionId)?.analysis.analysisPromptVersion ===
-          "whole-book-2"
+          version === "whole-book-2" ||
+          version === APP_SUMMARY_POLICY.version ||
+          job.promptVersion === APP_SUMMARY_POLICY.version
         )
           return resolveProductionStage({ ...authority, clock: () => new Date() }, job)
         await preflightSubscription(authority, job)

@@ -35,7 +35,7 @@ export function LibraryShell({
     ready,
     selectStudy,
     error: loadError,
-  } = useLibraryContext(`${url.href}:${refresh}`)
+  } = useLibraryContext(`${url.origin}${url.pathname}${url.search}:${refresh}`)
   const loadMessage = (() => {
     if (loadError === null) return ""
     switch (loadError.kind) {

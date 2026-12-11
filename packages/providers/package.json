@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./app-summary": {
+      "types": "./src/app-summary.ts",
+      "node": "./src/app-summary.ts"
+    },
     ".": {
       "types": "./src/index.ts",
       "node": "./src/index.ts"

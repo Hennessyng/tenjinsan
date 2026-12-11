@@ -1,6 +1,9 @@
-import EN from "./EN.json" with { type: "json" }
-import JP from "./JP.json" with { type: "json" }
+import BaseEN from "./EN.json" with { type: "json" }
+import BaseJP from "./JP.json" with { type: "json" }
+import { summaryEnglish, summaryJapanese } from "./summary.ts"
 
+const EN = { ...BaseEN, ...summaryEnglish }
+const JP = { ...BaseJP, ...summaryJapanese }
 export const UI_LANGUAGE_STORAGE_KEY = "tenjinsan.ui-language"
 export const englishCatalog: Readonly<typeof EN> = EN
 
