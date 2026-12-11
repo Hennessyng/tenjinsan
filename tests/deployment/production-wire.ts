@@ -1,86 +1,10 @@
 import { once } from "node:events"
 import { createServer, type ServerResponse } from "node:http"
 import { z } from "zod"
-import { citationTable, lessonReply } from "./production-wire-lesson.ts"
+import { lessonReply } from "./production-wire-lesson.ts"
+import { outlineReply } from "./production-wire-outline.ts"
+import { productionWirePrompt } from "./production-wire-prompt.ts"
 import { questions } from "./production-wire-questions.ts"
-
-const label = (en: string, ja: string) => ({ en, ja })
-
-function outlineReply(prompt: string): unknown {
-  const fields = /Brief: (\{.*\}) Evidence: (\[.*\])\n\[/s.exec(prompt)
-  if (!fields) throw new TypeError("Outline prompt has no approved brief and evidence")
-  const brief = z
-    .object({
-      guidingQuestion: z.object({ en: z.string(), ja: z.string() }),
-      supportingQuestions: z.array(z.object({ en: z.string(), ja: z.string() })),
-      exclusions: z.array(z.string()),
-      purpose: z.string(),
-    })
-    .parse(JSON.parse(fields[1] ?? ""))
-  const evidence = z
-    .array(z.object({ sources: z.array(z.unknown()).min(1) }))
-    .parse(JSON.parse(fields[2] ?? ""))
-  const citations = citationTable(prompt)
-  const sources = evidence.flatMap((finding) =>
-    finding.sources.map((id) => citations.get(z.string().parse(id))),
-  )
-  const revisionMatch = /Revision: (\{.*\})\. Citations:/s.exec(prompt)
-  const revision = revisionMatch
-    ? z
-        .object({
-          previous: z.object({
-            sections: z.array(
-              z.object({
-                id: z.string(),
-                title: z.object({ en: z.string(), ja: z.string() }),
-                theme: z.object({ en: z.string(), ja: z.string() }),
-                questionIndex: z.number(),
-                learningGoals: z.array(z.object({ en: z.string(), ja: z.string() })),
-                sources: z.array(z.unknown()),
-                visualIntents: z.array(z.object({ en: z.string(), ja: z.string() })),
-                visualKind: z.string(),
-                visualEvidence: z.array(z.unknown()),
-                flags: z.array(z.string()),
-              }),
-            ),
-          }),
-          feedback: z.discriminatedUnion("kind", [
-            z.object({ kind: z.literal("choice"), value: z.string() }),
-            z.object({ kind: z.literal("custom"), text: z.string() }),
-          ]),
-        })
-        .parse(JSON.parse(revisionMatch[1] ?? ""))
-    : null
-  const sections = revision
-    ? revision.previous.sections.map((section) => ({
-        ...section,
-        visualIntents: [
-          revision.feedback.kind === "custom"
-            ? label(revision.feedback.text, revision.feedback.text)
-            : label("Simpler source panel", "簡潔な資料図"),
-        ],
-        visualKind: "illustrative-model",
-      }))
-    : [brief.guidingQuestion, ...brief.supportingQuestions].map((question, index) => ({
-        id: `section-${index + 1}`,
-        title: question,
-        theme: brief.guidingQuestion,
-        questionIndex: index,
-        learningGoals: [question],
-        sources,
-        visualIntents: [label("Compare source and limitation", "根拠と限界を比較する")],
-        visualKind: "illustrative-model",
-        visualEvidence: [],
-        flags: [],
-      }))
-  return {
-    title: brief.guidingQuestion,
-    theme: label(`Study ${brief.purpose}`, "問いと根拠を学ぶ"),
-    sections,
-    qualifications: [],
-    excludedAreas: brief.exclusions,
-  }
-}
 
 export type WireFault =
   | "normal"
@@ -89,8 +13,13 @@ export type WireFault =
   | "hold"
   | "privacy-canary"
 
-function reply(prompt: string, fault: WireFault, provider: "openai" | "anthropic"): unknown {
-  if (prompt.startsWith("Analyze only this source window"))
+export function productionWireReply(
+  prompt: string,
+  fault: WireFault,
+  provider: "openai" | "anthropic",
+): unknown {
+  const { instruction, retained } = productionWirePrompt(prompt)
+  if (instruction.startsWith("Analyze only this source window"))
     return {
       claims: [
         {
@@ -105,7 +34,7 @@ function reply(prompt: string, fault: WireFault, provider: "openai" | "anthropic
       concepts: [],
       qualifications: [],
     }
-  if (prompt.startsWith("Create distinct book-grounded bilingual choice lenses")) {
+  if (instruction.startsWith("Create distinct book-grounded bilingual choice lenses")) {
     const draft = questions(prompt)
     if (fault !== "invalid-citation") return draft
     const forged = {
@@ -121,8 +50,9 @@ function reply(prompt: string, fault: WireFault, provider: "openai" | "anthropic
       })),
     }
   }
-  if (prompt.startsWith("Write a bilingual teaching outline")) return outlineReply(prompt)
-  if (prompt.startsWith("Write a paired English/Japanese lesson")) {
+  if (instruction.startsWith("Write a bilingual teaching outline"))
+    return outlineReply(prompt, retained)
+  if (instruction.startsWith("Write a paired English/Japanese lesson")) {
     const draft = lessonReply(prompt)
     if (fault !== "privacy-canary") return draft
     return {
@@ -210,7 +140,9 @@ export async function startProductionWire(options?: {
       return
     }
     const text =
-      fault === "malformed-output" ? "not-json" : JSON.stringify(reply(prompt, fault, provider))
+      fault === "malformed-output"
+        ? "not-json"
+        : JSON.stringify(productionWireReply(prompt, fault, provider))
     response.writeHead(200, { "content-type": "application/json" })
     response.end(
       JSON.stringify(

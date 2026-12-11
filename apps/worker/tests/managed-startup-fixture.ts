@@ -4,7 +4,6 @@ import { vi } from "vitest"
 import { z } from "zod"
 import { runWorkerProcess } from "../src/index.ts"
 import { runProductionWorker } from "../src/production-runtime.ts"
-import { managedQuestionOutput } from "./managed-question-fixture.ts"
 import type { attachManagedSession } from "./managed-session-fixture.ts"
 import type { ManagedWorkflow } from "./managed-workflow-fixture.ts"
 import { WholeBookAdapter } from "./whole-book-fixture.ts"
@@ -17,17 +16,9 @@ export function useManagedBookReplies(flow: ManagedWorkflow) {
   return vi
     .spyOn(LocalSubscriptionAdapter.prototype, "dispatch")
     .mockImplementation(async function (this: LocalSubscriptionAdapter, request) {
-      const question = flow.storage.execution
-        .listOwnerJobs(flow.authority().ownerId)
-        .find((job) => job.stage === "questions" && job.state === "running")
-      if (question) {
-        const wire = managedQuestionOutput(flow, question).wire
-        await flow.respond(wire)
-      } else {
-        const output = await authored.dispatch(request)
-        if (output.kind !== "output") throw new TypeError("Missing authored synthetic output")
-        await flow.respond(JSON.parse(output.text))
-      }
+      const output = await authored.dispatch(request)
+      if (output.kind !== "output") throw new TypeError("Missing authored synthetic output")
+      await flow.respond(JSON.parse(output.text))
       return dispatch.call(this, request)
     })
 }

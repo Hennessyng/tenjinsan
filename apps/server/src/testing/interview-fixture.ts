@@ -2,15 +2,24 @@ import {
   AnalysisCacheInput,
   analysisCacheKey,
   InterviewDefinition,
+  wholeBookScope,
 } from "@reading-studio/contracts"
 import { sourceViewerFixture } from "./source-viewer-fixture.ts"
 
-export async function interviewFixture(options?: Parameters<typeof sourceViewerFixture>[0]) {
+type Options = NonNullable<Parameters<typeof sourceViewerFixture>[0]> & {
+  readonly historicalWholeBook?: boolean
+}
+
+export async function interviewFixture(options?: Options) {
   const fixture = await sourceViewerFixture(options)
+  const normalization = fixture.storage.sources.getNormalization("revision-fixture")
+  const whole = options?.historicalWholeBook && normalization ? wholeBookScope(normalization) : null
+  if (options?.historicalWholeBook && !whole)
+    throw new TypeError("Missing historical whole-book source")
   const cacheInput = AnalysisCacheInput.parse({
     editionHash: "a".repeat(64),
     normalizationRevisionId: "revision-fixture",
-    scope: {
+    scope: whole ?? {
       kind: "partial",
       selected: [{ resourcePath: "chapter-one.xhtml", blockIds: ["opening", "passage", "unsafe"] }],
       exclusions: [{ resourcePath: "chapter-two.xhtml", blockIds: ["second"] }],
@@ -44,13 +53,7 @@ export async function interviewFixture(options?: Parameters<typeof sourceViewerF
       cacheInput,
       cacheKey: analysisCacheKey(cacheInput),
       status: "successful",
-      chapters: [
-        {
-          resourcePath: "chapter-one.xhtml",
-          blockIds: ["opening", "passage", "unsafe"],
-          status: "complete",
-        },
-      ],
+      chapters: cacheInput.scope.selected.map((resource) => ({ ...resource, status: "complete" })),
       claims: [{ id: "attention", text: "Attention begins with a question.", sources: [source] }],
       concepts: [],
       qualifications: [],

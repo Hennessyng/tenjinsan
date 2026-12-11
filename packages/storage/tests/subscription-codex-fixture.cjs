@@ -51,6 +51,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const reads = join(home, "synthetic-reads")
       const count = existsSync(reads) ? Number(readFileSync(reads, "utf8")) + 1 : 1
       writeFileSync(reads, String(count))
+      if (scenario === "refresh-rpc-error" && count > 1) {
+        process.stdout.write(
+          JSON.stringify({
+            id,
+            error: { code: -32601, message: "SYNTHETIC_NATIVE_DETAIL_NOT_FOR_UI" },
+          }) + "\n",
+        )
+        break
+      }
       reply(id, {
         account:
           existsSync(marker) && !(scenario === "expired" && count > 1)
@@ -67,7 +76,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     case "model/list":
       reply(id, {
-        data: [{ model: "offered/model", displayName: "Account model", hidden: false }],
+        data:
+          scenario === "refresh-invalid-models" &&
+          Number(readFileSync(join(home, "synthetic-reads"), "utf8")) > 1
+            ? [{ id: "SYNTHETIC_NATIVE_DETAIL_NOT_FOR_UI" }]
+            : [{ model: "offered/model", displayName: "Account model", hidden: false }],
         nextCursor: null,
       })
       break

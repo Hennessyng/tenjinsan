@@ -13,11 +13,7 @@ export async function dispatchLocalCodex(
   request: StructuredRequest,
   execution:
     | (() => void)
-    | {
-        readonly authorize: () => void
-        readonly binding: string
-        readonly maxFrameBytes: number
-      },
+    | { readonly authorize: () => void; readonly binding: string; readonly maxFrameBytes: number },
 ): Promise<ProviderReceipt> {
   const wire =
     typeof execution === "function"
@@ -90,10 +86,7 @@ export async function dispatchLocalCodex(
     throw new ProviderError("subscription-unverified")
   const turnFrame = rpc.prepareRequest(
     "turn/start",
-    {
-      threadId: started.thread.id,
-      ...localToolInput("chatgpt-subscription", request),
-    },
+    { threadId: started.thread.id, ...localToolInput("chatgpt-subscription", request) },
     wire.binding,
   )
   if (threadFrame.bytes + turnFrame.bytes > wire.maxFrameBytes)

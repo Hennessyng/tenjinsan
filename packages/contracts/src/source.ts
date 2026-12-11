@@ -141,21 +141,7 @@ export const SourcePreparationFailure = z
           })
           .readonly()
           .optional(),
-        unsentRanges: z
-          .array(
-            z
-              .strictObject({
-                resourcePath: ResourcePath,
-                blockId: BlockId,
-                start: Natural,
-                end: Natural,
-                locator: FormatLocator.optional(),
-                pageLabel: Text.optional(),
-                originalFragment: Text.optional(),
-              })
-              .readonly(),
-          )
-          .readonly(),
+        unsentRanges: z.array(UnsentSourceRange).readonly(),
       })
       .readonly(),
   })

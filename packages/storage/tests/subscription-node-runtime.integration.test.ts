@@ -20,8 +20,8 @@ async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "ten27-node-runtime-"))
   const rpcs: SubscriptionToolRpc[] = []
   resources.push({ directory, rpcs })
-  const hostile = join(directory, "hostile"),
-    home = join(directory, "profile")
+  const hostile = join(directory, "hostile")
+  const home = join(directory, "profile")
   await mkdir(hostile)
   await mkdir(home)
   const source = await readFile(
@@ -42,10 +42,12 @@ async function fixture() {
   vi.stubGlobal("fetch", network)
   return { directory, home, rpcs, network }
 }
+
 describe.skipIf(process.platform === "win32")("isolated Node-shebang startup", () => {
   it.each(["hostile-shim", "missing-path", "empty-path"] as const)(
     "initializes through the trusted running Node with %s",
     async (condition) => {
+      // Given
       const { home, rpcs, network } = await fixture()
       const trustedExecutable = realpathSync(process.execPath)
       switch (condition) {
@@ -66,6 +68,7 @@ describe.skipIf(process.platform === "win32")("isolated Node-shebang startup", (
         : dirname(trustedExecutable)
       const rpc = new SubscriptionToolRpc(home)
       rpcs.push(rpc)
+      // When
       const result = await rpc.request(
         "initialize",
         {
@@ -74,6 +77,7 @@ describe.skipIf(process.platform === "win32")("isolated Node-shebang startup", (
         },
         2000,
       )
+      // Then
       expect(
         z
           .object({
@@ -103,11 +107,14 @@ describe.skipIf(process.platform === "win32")("isolated Node-shebang startup", (
       expect(network).not.toHaveBeenCalled()
     },
   )
+
   it("does not fall back to a working PATH launcher when the explicit binary is missing", async () => {
+    // Given
     const { directory, home, rpcs, network } = await fixture()
     vi.stubEnv("STUDIO_SUBSCRIPTION_CODEX_BINARY", join(directory, "missing-codex"))
     const rpc = new SubscriptionToolRpc(home)
     rpcs.push(rpc)
+    // When / Then
     await expect(rpc.request("initialize", {}, 2000)).rejects.toMatchObject({
       code: "tool-unavailable",
     })

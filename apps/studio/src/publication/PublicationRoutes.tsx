@@ -1,4 +1,4 @@
-import { DEFAULT_EXPORT_UI, ExportUi } from "@reading-studio/contracts"
+import { DEFAULT_EXPORT_UI, ExportUi } from "@reading-studio/contracts/export-ui"
 import type { ReactElement } from "react"
 import { useEffect, useRef, useState } from "react"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"

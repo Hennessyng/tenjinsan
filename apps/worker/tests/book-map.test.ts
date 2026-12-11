@@ -1,10 +1,11 @@
 import { rmSync } from "node:fs"
 import { AnalysisCacheInput, analysisCacheKey, contentDigest } from "@reading-studio/contracts"
-import { BookMapPipeline } from "@reading-studio/generation"
+import { bookMapRequest, prepareBookMapScope } from "@reading-studio/generation"
 import { openStorage } from "@reading-studio/storage"
 import { completeGraphFixtures } from "@reading-studio/storage/test-support"
 import { afterEach, expect, it } from "vitest"
 import { bookMapFixture, FixtureAdapter, fixtureWorker } from "./book-map-fixture.ts"
+import { seedBookHistory } from "./book-map-history-fixture.ts"
 
 const fixtures: ReturnType<typeof bookMapFixture>[] = []
 afterEach(() => {
@@ -13,102 +14,101 @@ afterEach(() => {
     rmSync(fixture.directory, { recursive: true, force: true })
   }
 })
-
-it("resumes bounded chapter jobs after reopening storage and reuses only the exact successful map", async () => {
-  // Given
-  const fixture = bookMapFixture("Long source. ".repeat(2000))
+function given(text?: string, blocks = 1) {
+  const fixture = bookMapFixture(text, blocks)
   fixtures.push(fixture)
-  const adapter = new FixtureAdapter()
-  const options = () => ({
-    storage: fixture.storage,
-    ownerId: "owner-1",
-    installationId: "installation-1",
-  })
-  const pipeline = () => new BookMapPipeline(options())
-  const worker = () => fixtureWorker(fixture.storage, adapter).worker
-  const initial = pipeline().prepare("setup-1", "grant-1")
-  await worker().runNext()
-  const partial = pipeline().prepare("setup-1", "grant-1")
+  return fixture
+}
+function receipts(fixture: ReturnType<typeof bookMapFixture>) {
+  return fixture.storage.execution
+    .listOwnerJobs("owner-1")
+    .flatMap((job) =>
+      fixture.storage.execution
+        .listAttempts(job.runId)
+        .map((attempt) => fixture.storage.execution.getAttemptReceipt(attempt.id)),
+    )
+}
+
+it("reads exact archived maps after reopening but requires re-review instead of resuming v1 execution", async () => {
+  const fixture = given("Long source. ".repeat(2000))
+  const history = seedBookHistory(fixture)
+  const before = receipts(fixture)
   fixture.storage.close()
   fixture.storage = openStorage(fixture)
-  // When
-  while ((await worker().runNext()).kind !== "idle") {}
-  const completed = pipeline().prepare("setup-1", "grant-1")
-  const reused = pipeline().prepare("setup-1", "grant-1")
-  // Then
-  expect(initial.status).toBe("partial")
-  expect(partial.status).toBe("partial")
-  expect(completed.status).toBe("successful")
-  expect(completed.chapters).toHaveLength(2)
-  expect(completed.chapters.every((chapter) => chapter.status === "complete")).toBe(true)
-  expect(completed.qualifications).toHaveLength(4)
-  expect(reused.id).toBe(completed.id)
-  expect(adapter.requests).toHaveLength(4)
-  expect(adapter.requests.every((request) => request.prompt.length < 14000)).toBe(true)
-  expect(fixture.storage.workflow.getAnalysis(initial.id)).toEqual(initial)
-  const source = completed.claims[0]?.sources[0]
-  if (!source) throw new TypeError("Missing mapped source")
+  const adapter = new FixtureAdapter()
+  const { pipeline, worker } = fixtureWorker(fixture.storage, adapter)
+  expect(() => pipeline.prepare(history.setup.id, history.grant.id)).toThrow(
+    "route-re-review-required",
+  )
+  expect((await worker.runNext()).kind).toBe("idle")
+  const read = fixture.storage.workflow.findSuccessfulAnalysis(history.analysis.cacheKey)
+  expect(read).toEqual(history.analysis)
+  expect(read?.chapters).toHaveLength(2)
+  expect(read?.chapters.every((chapter) => chapter.status === "complete")).toBe(true)
+  expect(read?.qualifications).toHaveLength(4)
+  expect(adapter.requests).toEqual([])
+  expect(receipts(fixture)).toEqual(before)
+  expect(receipts(fixture)).toHaveLength(4)
+  const source = read?.claims[0]?.sources[0]
+  if (!source) throw new TypeError("Missing historical source")
   expect(() => fixture.storage.sources.appendSpan(source)).not.toThrow()
 })
 
-it("shares the 64-call ceiling across a setup's chapter windows", async () => {
-  const fixture = bookMapFixture("A source sentence. ".repeat(5_000), 9)
-  fixtures.push(fixture)
+it("retains exactly 64 historical reservations and refuses legacy work without another call", async () => {
+  const fixture = given("A source sentence. ".repeat(5000), 9)
+  const history = seedBookHistory(fixture, { completed: 64 })
+  expect(history.windowCount).toBeGreaterThan(64)
+  expect(history.reserveNext().kind).toBe("budget-exhausted")
+  const before = receipts(fixture)
+  expect(before).toHaveLength(64)
   const adapter = new FixtureAdapter()
   const { pipeline, worker } = fixtureWorker(fixture.storage, adapter)
-  pipeline.prepare("setup-1", "grant-1")
-  while ((await worker.runNext()).kind !== "idle") {}
-  expect(adapter.requests.length).toBeLessThanOrEqual(64)
-  expect(pipeline.prepare("setup-1", "grant-1").status).toBe("partial")
+  expect(() => pipeline.prepare(history.setup.id, history.grant.id)).toThrow(
+    "route-re-review-required",
+  )
+  expect((await worker.runNext()).kind).toBe("idle")
+  expect(fixture.storage.workflow.getAnalysis(history.analysis.id)?.status).toBe("partial")
+  expect(adapter.requests).toEqual([])
+  expect(receipts(fixture)).toEqual(before)
 })
 
-it("requires new consent and never passes cached findings to the other provider", async () => {
-  // Given
-  const fixture = bookMapFixture()
-  fixtures.push(fixture)
-  const adapter = new FixtureAdapter()
-  const { pipeline, worker } = fixtureWorker(fixture.storage, adapter)
-  pipeline.prepare("setup-1", "grant-1")
-  while ((await worker.runNext()).kind !== "idle") {}
-  const first = pipeline.prepare("setup-1", "grant-1")
-  const downstream = completeGraphFixtures()
-  const question = { ...downstream.question, analysisRevisionId: first.id }
+it("requires re-review for another provider and never forwards cached findings or mutates pinned answers", async () => {
+  const fixture = given()
+  const first = seedBookHistory(fixture)
+  const graph = completeGraphFixtures()
+  const question = { ...graph.question, analysisRevisionId: first.analysis.id }
   fixture.storage.workflow.appendQuestion({ record: question, parentRevisionId: null })
   fixture.storage.workflow.appendAnswer({
     id: "answer-pinned",
     studyId: "study-1",
     parentRevisionId: null,
-    submission: { question, answer: downstream.submission.answer },
+    submission: { question, answer: graph.submission.answer },
   })
-  const setup = fixture.storage.sources.getSetup("setup-1")
-  const grant = fixture.storage.sources.getGrant("grant-1")
-  if (!setup || !grant) throw new TypeError("Missing fixture setup")
-  fixture.storage.sources.appendSetup({
+  const setup = fixture.storage.sources.appendSetup({
     record: {
-      ...setup,
+      ...first.setup,
       id: "setup-2",
-      analysis: { ...setup.analysis, provider: "anthropic", model: "claude-sonnet-4-6" },
+      analysis: { ...first.setup.analysis, provider: "anthropic", model: "claude-sonnet-4-6" },
     },
-    parentRevisionId: setup.id,
+    parentRevisionId: first.setup.id,
   })
-  expect(() => pipeline.prepare("setup-2", "grant-1")).toThrow()
-  fixture.storage.sources.appendGrant({ ...grant, id: "grant-2", setupRevisionId: "setup-2" })
-  // When
-  const pending = pipeline.prepare("setup-2", "grant-2")
-  while ((await worker.runNext()).kind !== "idle") {}
-  const second = pipeline.prepare("setup-2", "grant-2")
-  // Then
-  expect(pending.status).toBe("partial")
-  expect(second.status).toBe("successful")
-  expect(second.id).not.toBe(first.id)
-  expect(adapter.requests).toHaveLength(4)
-  expect(adapter.requests.slice(2).map((request) => request.model)).toEqual([
-    "claude-sonnet-4-6",
-    "claude-sonnet-4-6",
-  ])
-  for (const [index, request] of adapter.requests.slice(2).entries()) {
-    const payload: unknown = JSON.parse(request.prompt.slice(request.prompt.lastIndexOf("\n") + 1))
-    expect(payload).toEqual([
+  const adapter = new FixtureAdapter()
+  const { pipeline } = fixtureWorker(fixture.storage, adapter)
+  expect(() => pipeline.prepare(setup.id, first.grant.id)).toThrow()
+  fixture.storage.sources.appendGrant({ ...first.grant, id: "grant-2", setupRevisionId: setup.id })
+  const before = receipts(fixture)
+  expect(() => pipeline.prepare(setup.id, "grant-2")).toThrow("route-re-review-required")
+  expect(adapter.requests).toEqual([])
+  expect(receipts(fixture)).toEqual(before)
+  const normalization = fixture.storage.sources.getNormalization(
+    setup.analysis.normalizationRevisionId,
+  )
+  if (!normalization) throw new TypeError("Missing retained source")
+  const scope = prepareBookMapScope(setup, normalization)
+  if (scope.kind !== "ready") throw new TypeError("Missing serialization-only source plan")
+  for (const [index, window] of scope.windows.entries()) {
+    const request = bookMapRequest(setup, normalization, window)
+    expect(JSON.parse(request.prompt.slice(request.prompt.lastIndexOf("\n") + 1))).toEqual([
       {
         editionId: "edition-1",
         normalizationRevisionId: "normalization-1",
@@ -122,93 +122,81 @@ it("requires new consent and never passes cached findings to the other provider"
       },
     ])
   }
-  expect(fixture.storage.workflow.getAnalysis(first.id)).toEqual(first)
+  expect(fixture.storage.workflow.getAnalysis(first.analysis.id)).toEqual(first.analysis)
   expect(fixture.storage.workflow.getAnswer("answer-pinned")?.question.analysisRevisionId).toBe(
-    first.id,
+    first.analysis.id,
   )
   expect(() =>
     fixture.storage.workflow.appendAnalysis({
-      record: { ...first, claims: [] },
+      record: { ...first.analysis, claims: [] },
       parentRevisionId: null,
     }),
   ).toThrow()
 })
 
-it("creates a distinct map for a newly approved partial source scope", async () => {
-  // Given
-  const fixture = bookMapFixture()
-  fixtures.push(fixture)
-  const adapter = new FixtureAdapter()
-  const { pipeline, worker } = fixtureWorker(fixture.storage, adapter)
-  pipeline.prepare("setup-1", "grant-1")
-  while ((await worker.runNext()).kind !== "idle") {}
-  const first = pipeline.prepare("setup-1", "grant-1")
-  const setup = fixture.storage.sources.getSetup("setup-1")
-  const grant = fixture.storage.sources.getGrant("grant-1")
-  if (!setup || !grant) throw new TypeError("Missing fixture setup")
-  fixture.storage.sources.appendSetup({
+it("keeps historical partial-scope maps readable but blocks fresh subset inference", async () => {
+  const fixture = given()
+  const first = seedBookHistory(fixture)
+  const partial = fixture.storage.sources.appendSetup({
     record: {
-      ...setup,
+      ...first.setup,
       id: "setup-partial",
       analysis: {
-        ...setup.analysis,
+        ...first.setup.analysis,
         scope: {
           kind: "partial",
-          selected: setup.analysis.scope.selected.slice(0, 1),
-          exclusions: setup.analysis.scope.selected.slice(1),
+          selected: first.setup.analysis.scope.selected.slice(0, 1),
+          exclusions: first.setup.analysis.scope.selected.slice(1),
         },
       },
     },
-    parentRevisionId: setup.id,
+    parentRevisionId: first.setup.id,
   })
   fixture.storage.sources.appendGrant({
-    ...grant,
+    ...first.grant,
     id: "grant-partial",
-    setupRevisionId: "setup-partial",
+    setupRevisionId: partial.id,
   })
-  // When
-  pipeline.prepare("setup-partial", "grant-partial")
-  while ((await worker.runNext()).kind !== "idle") {}
-  const partialScope = pipeline.prepare("setup-partial", "grant-partial")
-  // Then
-  expect(partialScope.status).toBe("successful")
-  expect(partialScope.id).not.toBe(first.id)
-  expect(partialScope.chapters).toHaveLength(1)
-  expect(adapter.requests).toHaveLength(3)
-  expect(fixture.storage.workflow.getAnalysis(first.id)?.chapters).toHaveLength(2)
+  const archived = seedBookHistory(fixture, { setupId: partial.id, grantId: "grant-partial" })
+  const before = receipts(fixture)
+  const adapter = new FixtureAdapter()
+  const { pipeline } = fixtureWorker(fixture.storage, adapter)
+  expect(() => pipeline.prepare(partial.id, "grant-partial")).toThrow("route-re-review-required")
+  expect(fixture.storage.workflow.getAnalysis(archived.analysis.id)).toEqual(archived.analysis)
+  expect(archived.analysis.id).not.toBe(first.analysis.id)
+  expect(archived.analysis.chapters).toHaveLength(1)
+  expect(fixture.storage.workflow.getAnalysis(first.analysis.id)?.chapters).toHaveLength(2)
+  expect(adapter.requests).toEqual([])
+  expect(receipts(fixture)).toEqual(before)
+  expect(before).toHaveLength(3)
 })
 
-for (const fault of ["refused", "invalid-citation"] as const) {
-  it(`keeps the approved chapter visible when a fixture returns ${fault}`, async () => {
-    // Given
-    const fixture = bookMapFixture()
-    fixtures.push(fixture)
-    const { pipeline, worker } = fixtureWorker(fixture.storage, new FixtureAdapter(fault))
-    pipeline.prepare("setup-1", "grant-1")
-    await fixtureWorker(fixture.storage, new FixtureAdapter()).worker.runNext()
-    // When
-    const outcome = await worker.runNext()
-    const partial = pipeline.prepare("setup-1", "grant-1")
-    // Then
-    expect(outcome.kind).toBe("provider")
-    if (outcome.kind !== "provider") throw new TypeError("Expected provider outcome")
-    expect(outcome.job.state).toBe("failed")
-    expect(partial.status).toBe("partial")
-    expect(partial.chapters).toHaveLength(2)
-    expect(partial.chapters.map((chapter) => chapter.status)).toEqual(["complete", "pending"])
-    expect(fixture.storage.workflow.findSuccessfulAnalysis(partial.cacheKey)).toBeNull()
-  })
-}
+it.each(["refused", "invalid-citation"] as const)(
+  "retains a visible historical chapter while re-review prevents executing the %s legacy adapter",
+  (fault) => {
+    const fixture = given()
+    const history = seedBookHistory(fixture, { completed: 1 })
+    const before = receipts(fixture)
+    const adapter = new FixtureAdapter(fault)
+    expect(() =>
+      fixtureWorker(fixture.storage, adapter).pipeline.prepare(history.setup.id, history.grant.id),
+    ).toThrow("route-re-review-required")
+    expect(history.analysis.status).toBe("partial")
+    expect(history.analysis.chapters.map((chapter) => chapter.status)).toEqual([
+      "complete",
+      "pending",
+    ])
+    expect(fixture.storage.workflow.findSuccessfulAnalysis(history.analysis.cacheKey)).toBeNull()
+    expect(fixture.storage.workflow.getAnalysis(history.analysis.id)).toEqual(history.analysis)
+    expect(receipts(fixture)).toEqual(before)
+    expect(adapter.requests).toEqual([])
+  },
+)
 
-it("misses successful cache entries when any analysis identity field changes", async () => {
-  // Given
-  const fixture = bookMapFixture()
-  fixtures.push(fixture)
-  const { pipeline, worker } = fixtureWorker(fixture.storage, new FixtureAdapter())
-  pipeline.prepare("setup-1", "grant-1")
-  while ((await worker.runNext()).kind !== "idle") {}
-  const result = pipeline.prepare("setup-1", "grant-1")
-  const input = result.cacheInput
+it("misses successful historical cache entries when any analysis identity field changes", () => {
+  const fixture = given()
+  const { analysis } = seedBookHistory(fixture)
+  const input = analysis.cacheInput
   const variants = [
     { editionHash: contentDigest("another edition") },
     { normalizationRevisionId: "normalization-2" },
@@ -231,13 +219,12 @@ it("misses successful cache entries when any analysis identity field changes", a
       reasoningEffort: "high",
     }).map(([key, value]) => ({ settings: { ...input.settings, [key]: value } })),
   ]
-  // When
-  const misses = variants.map((variant) =>
-    fixture.storage.workflow.findSuccessfulAnalysis(
-      analysisCacheKey(AnalysisCacheInput.parse({ ...input, ...variant })),
+  expect(
+    variants.map((variant) =>
+      fixture.storage.workflow.findSuccessfulAnalysis(
+        analysisCacheKey(AnalysisCacheInput.parse({ ...input, ...variant })),
+      ),
     ),
-  )
-  // Then
-  expect(misses).toEqual(variants.map(() => null))
-  expect(fixture.storage.workflow.findSuccessfulAnalysis(result.cacheKey)?.id).toBe(result.id)
+  ).toEqual(variants.map(() => null))
+  expect(fixture.storage.workflow.findSuccessfulAnalysis(analysis.cacheKey)?.id).toBe(analysis.id)
 })

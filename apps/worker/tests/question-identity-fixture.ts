@@ -11,10 +11,17 @@ import { completeGraphFixtures } from "@reading-studio/storage/test-support"
 import { vi } from "vitest"
 import { questionsStage, saveQuestions } from "../src/production-questions.ts"
 import { WorkerRuntime } from "../src/runtime.ts"
+import { bookFixtureAuthority } from "./book-map-route-fixture.ts"
 import { questionIdentityScope } from "./question-identity-scope.ts"
+import {
+  recordQuestionCheck,
+  type verifiedQuestionHistory,
+} from "./question-persistence-history.ts"
 import { referenceDraft } from "./question-reference-fixture.ts"
 
-export function questionIdentityFixture() {
+export function questionIdentityFixture(
+  history?: Awaited<ReturnType<typeof verifiedQuestionHistory>>,
+) {
   const directory = mkdtempSync(join(tmpdir(), "question-identity-"))
   const storage = openStorage({
     databasePath: join(directory, "studio.sqlite"),
@@ -23,14 +30,22 @@ export function questionIdentityFixture() {
   const graph = completeGraphFixtures("openrouter")
   storage.sources.createOwner("owner-1")
   storage.sources.createInstallation({ id: "installation-1", ownerId: "owner-1" })
-  storage.sources.persistDocument({ edition: graph.edition, normalization: graph.normalization })
+  storage.sources.persistDocument({
+    edition: graph.edition,
+    normalization: history?.normalization ?? graph.normalization,
+  })
+  const authority = history ? bookFixtureAuthority({ storage, directory }) : undefined
   const scope = (name: string, shared = false) =>
-    questionIdentityScope({ storage, graph, name, shared })
+    questionIdentityScope({ storage, graph, name, shared, ...(history ? { history } : {}) })
   type Scope = ReturnType<typeof scope>
   function capture(
     current: Scope,
     output: unknown = referenceDraft(storage, current),
-    options: { readonly clock?: () => Date; readonly alternate?: string } = {},
+    options: {
+      readonly clock?: () => Date
+      readonly alternate?: string
+      readonly awaitingVerification?: true
+    } = {},
   ) {
     const now = (options.clock ?? (() => new Date()))().toISOString()
     queueQuestions(storage, current.setup.id, current.grant.id, current.analysis)
@@ -94,6 +109,7 @@ export function questionIdentityFixture() {
       ),
       usage: { kind: "known", inputTokens: 10, outputTokens: 10 },
     })
+    if (history && !options.awaitingVerification) recordQuestionCheck(storage, job, output)
     return { job, lease }
   }
   function legacy(current: Scope) {
@@ -159,7 +175,8 @@ export function questionIdentityFixture() {
                 ownerId: "owner-1",
                 installationId: "installation-1",
                 clock: () => new Date(),
-                adapters: { openrouter: { measure: async () => 1000, dispatch } },
+                ...authority,
+                adapters: { [job.provider]: { measure: async () => 1000, dispatch } },
               }),
               request: {
                 ...questionsStage(storage, job),

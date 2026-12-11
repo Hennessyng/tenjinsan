@@ -3,7 +3,7 @@ import { ownerJobsFixture } from "./testing/owner-jobs-fixture.ts"
 
 it("exposes receipt range accounting without source text or semantic completion claims", async () => {
   // Given
-  const { fixture } = await ownerJobsFixture()
+  const { fixture } = await ownerJobsFixture("chatgpt-subscription")
   try {
     const execution = fixture.storage.execution
     const job = execution.claimNextJob({

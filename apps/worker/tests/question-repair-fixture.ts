@@ -10,6 +10,7 @@ import { z } from "zod"
 import { questionsStage, saveQuestions } from "../src/production-questions.ts"
 import { WorkerRuntime } from "../src/runtime.ts"
 import { questionHandoffFixture } from "./question-handoff-fixture.ts"
+import { syntheticReferenceOutput } from "./question-reference-fixture.ts"
 
 export const Repair = z.object({
   format: z.literal("json-only"),
@@ -42,7 +43,7 @@ export async function questionRepairFixture() {
   const { storage, setup, grant, pipeline } = fixture
   const analysis = pipeline.prepare(setup.id, grant.id)
   queueQuestions(storage, setup.id, grant.id, analysis)
-  const job = storage.execution.listSetupJobs(setup.id)[0]
+  const job = storage.execution.listSetupJobs(setup.id).find((entry) => entry.stage === "questions")
   const source = analysis.claims[0]?.sources[0]
   if (!job || !source) throw new TypeError("Synthetic repair precondition missing")
   const contextRevisionId = job.inputRevisionId
@@ -95,6 +96,7 @@ export async function questionRepairFixture() {
           ownerId: grant.ownerId,
           installationId: grant.installationId,
           localSubscriptions: true,
+          capacity: fixture.flow.capacity,
           clock,
           adapters: {
             "chatgpt-subscription": {
@@ -112,5 +114,29 @@ export async function questionRepairFixture() {
       }),
     })
   }
-  return { ...fixture, job, bad: draft(true), good: draft(false), worker }
+  const normalization = storage.sources.getNormalization(setup.analysis.normalizationRevisionId)
+  if (!normalization) throw new TypeError("Missing synthetic normalization")
+  const good = syntheticReferenceOutput(
+    { setup, analysis, normalization, contextRevisionId },
+    draft(false),
+  )
+  const bad = {
+    ...good,
+    lenses: good.lenses.map((lens, index) =>
+      index === 1 ? { ...lens, evidenceRefs: [...lens.evidenceRefs, ...lens.evidenceRefs] } : lens,
+    ),
+  }
+  const verifyQuestions = async () => {
+    if (storage.interviews.latest(setup.studyId))
+      throw new TypeError("Questions saved before verification")
+    const checked = await fixture.worker(false).runNext()
+    if (
+      checked.kind !== "provider" ||
+      checked.job.state !== "completed" ||
+      !checked.job.id.startsWith("check-")
+    )
+      throw new TypeError("Missing original verification")
+    saveQuestions(storage, job)
+  }
+  return { ...fixture, job, bad, good, duplicateRevision: draft(true), verifyQuestions, worker }
 }

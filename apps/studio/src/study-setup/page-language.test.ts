@@ -79,13 +79,20 @@ it("renders Japanese server setup choices without changing source paths or provi
   const result = String(
     await setupChoices({
       normalization,
-      choices: [{ provider: "anthropic", model: "synthetic", label: "Anthropic synthetic" }],
+      deployment: "local",
+      choices: [
+        { provider: "anthropic", model: "legacy", label: "Legacy API" },
+        { provider: "chatgpt-subscription", model: "synthetic", label: "ChatGPT synthetic" },
+      ],
       locale: "ja",
     }),
   )
   // Then
   expect(result).toContain("<h1>読書を設定する</h1>")
-  expect(result).toContain('value="anthropic"')
+  expect(result).not.toContain('value="anthropic"')
+  expect(result).toContain('name="provider" value="chatgpt-subscription"')
+  expect(result).toContain('name="model"')
+  expect(result).toContain('value="synthetic"')
   expect(result).toContain("source.txt")
   expect(result).not.toContain("Review transmission")
 })

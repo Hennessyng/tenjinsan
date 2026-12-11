@@ -15,7 +15,6 @@ import {
   type ProviderAuthority,
   ProviderError,
   ProviderReceipt,
-  requireRouteCapacity,
 } from "@reading-studio/providers"
 import type { z } from "zod"
 import { batchedRuntimeAllowance } from "./batched-runtime-budget.ts"
@@ -86,7 +85,7 @@ export class WholeBookContext {
         setup.analysis.processing.batchReserveId !== setup.batchedVerificationReserve.id)
     )
       throw new ProviderError("route-re-review-required")
-    this.capacity = requireRouteCapacity(setup, authority.capacity)
+    this.capacity = authorized.capacity
     if (setup.analysis.processing.capacityId !== this.capacity.id)
       throw new ProviderError("capacity-unknown")
     if (setup.analysis.scope.kind !== "whole-document") throw new ProviderError("unauthorized")

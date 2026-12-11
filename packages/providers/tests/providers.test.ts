@@ -22,7 +22,9 @@ const settings = {
 } as const
 async function wire(status: number, body: unknown) {
   const requests: unknown[] = []
+  const calls: string[] = []
   const server = createServer(async (request, response) => {
+    calls.push(`${request.method} ${request.url}`)
     if (request.method === "GET") {
       response.setHeader("content-type", "application/json")
       response.end(
@@ -49,11 +51,12 @@ async function wire(status: number, body: unknown) {
   await once(server, "listening")
   const address = server.address()
   if (!address || typeof address === "string") throw new TypeError("Missing wire address")
-  return { requests, baseURL: `http://127.0.0.1:${address.port}/v1` }
+  return { requests, calls, baseURL: `http://127.0.0.1:${address.port}/v1` }
 }
 for (const provider of ["openrouter", "anthropic"] as const) {
   const model = provider === "openrouter" ? "openai/gpt-4.1-mini" : "claude-sonnet-4-6"
-  it(`${provider} measures the SDK envelope before any wire call`, async () => {
+  it(`${provider} keeps historical sizing local and measures additional UTF-8 source bytes`, async () => {
+    // Given
     const fixture = await wire(
       200,
       provider === "openrouter"
@@ -93,12 +96,17 @@ for (const provider of ["openrouter", "anthropic"] as const) {
       schema: z.toJSONSchema(schema),
       signal: new AbortController().signal,
     }
-    const measured = await adapter.measure(request)
+    // When
+    const [measured, extended] = await Promise.all([
+      adapter.measure(request),
+      adapter.measure({ ...request, prompt: `${request.prompt}日本🧭` }),
+    ])
+    // Then
+    expect(extended - measured).toBe(Buffer.byteLength("日本🧭", "utf8"))
     expect(fixture.requests).toHaveLength(0)
-    await adapter.dispatch(request)
-    expect(measured).toBe(Buffer.byteLength(JSON.stringify(fixture.requests[0])))
+    expect(fixture.calls).toHaveLength(0)
   })
-  it(`${provider} requests structured output and maps usage when the wire succeeds`, async () => {
+  it(`${provider} cannot execute even with credentials and a structured-output-capable wire`, async () => {
     // Given
     const fixture = await wire(
       200,
@@ -133,7 +141,7 @@ for (const provider of ["openrouter", "anthropic"] as const) {
       baseURL: fixture.baseURL,
     })
     // When
-    const result = await adapter.dispatch({
+    const result = adapter.dispatch({
       model,
       settings,
       prompt: "Synthetic protocol fixture",
@@ -141,19 +149,11 @@ for (const provider of ["openrouter", "anthropic"] as const) {
       signal: new AbortController().signal,
     })
     // Then
-    expect(result).toMatchObject({
-      kind: "output",
-      text: '{"answer":"ok"}',
-      usage: { kind: "known", inputTokens: 8, outputTokens: 4 },
-    })
-    expect(fixture.requests).toHaveLength(1)
-    expect(fixture.requests[0]).toMatchObject(
-      provider === "openrouter"
-        ? { response_format: { type: "json_schema", json_schema: { strict: true } } }
-        : { output_config: { format: { type: "json_schema" } } },
-    )
+    await expect(result).rejects.toMatchObject({ code: "route-re-review-required" })
+    expect(fixture.requests).toHaveLength(0)
+    expect(fixture.calls).toHaveLength(0)
   })
-  it(`${provider} makes exactly one wire call when rate limited`, async () => {
+  it(`${provider} neither probes an ineligible route's quota nor retries it`, async () => {
     // Given
     const fixture = await wire(429, {
       error: { type: "rate_limit_error", message: "secret vendor detail" },
@@ -164,7 +164,7 @@ for (const provider of ["openrouter", "anthropic"] as const) {
       baseURL: fixture.baseURL,
     })
     // When
-    const result = await adapter.dispatch({
+    const result = adapter.dispatch({
       model,
       settings,
       prompt: "fixture",
@@ -172,19 +172,15 @@ for (const provider of ["openrouter", "anthropic"] as const) {
       signal: new AbortController().signal,
     })
     // Then
-    expect(result).toMatchObject({
-      kind: "error",
-      code: "rate-limited",
-      usage: { kind: "unknown" },
-    })
-    expect(fixture.requests).toHaveLength(1)
-    expect(JSON.stringify(result)).not.toContain("secret vendor detail")
+    await expect(result).rejects.toMatchObject({ code: "route-re-review-required" })
+    expect(fixture.requests).toHaveLength(0)
+    expect(fixture.calls).toHaveLength(0)
   })
   it(`${provider} refuses missing API credentials before dispatch`, () => {
     // Given / When / Then
     expect(() => new ProviderAdapter({ provider, apiKey: "" })).toThrow(ProviderError)
   })
-  it(`${provider} rejects an unlisted model before any wire request`, async () => {
+  it(`${provider} refuses inference without using catalog lookup as execution authority`, async () => {
     // Given
     const fixture = await wire(200, {})
     const adapter = new ProviderAdapter({
@@ -200,12 +196,11 @@ for (const provider of ["openrouter", "anthropic"] as const) {
       schema: z.toJSONSchema(schema),
       signal: new AbortController().signal,
     })
-    if (provider === "openrouter")
-      await expect(result).resolves.toMatchObject({ kind: "error", code: "rejected" })
-    else await expect(result).rejects.toMatchObject({ code: "unsupported-model" })
+    await expect(result).rejects.toMatchObject({ code: "route-re-review-required" })
     expect(fixture.requests).toHaveLength(0)
+    expect(fixture.calls).toHaveLength(0)
   })
-  it(`${provider} rejects unsupported settings before any wire request`, async () => {
+  it(`${provider} still rejects unsupported settings during local historical sizing`, async () => {
     // Given
     const fixture = await wire(200, {})
     const adapter = new ProviderAdapter({
@@ -215,7 +210,7 @@ for (const provider of ["openrouter", "anthropic"] as const) {
     })
     // When / Then
     await expect(
-      adapter.dispatch({
+      adapter.measure({
         model,
         settings: { ...settings, seed: 1 },
         prompt: "fixture",
@@ -224,5 +219,6 @@ for (const provider of ["openrouter", "anthropic"] as const) {
       }),
     ).rejects.toMatchObject({ code: "unsupported-settings" })
     expect(fixture.requests).toHaveLength(0)
+    expect(fixture.calls).toHaveLength(0)
   })
 }

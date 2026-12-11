@@ -14,6 +14,12 @@ export function SetupSavedStatus({
   const { t } = useLanguage()
   return (
     <>
+      {value.reviewRequired && (
+        <p role="status">
+          {t("setup.exclusive.history")}{" "}
+          <a href={value.reviewUrl ?? "/sources"}>{t("setup.exclusive.rereview")}</a>
+        </p>
+      )}
       {value.schedulingFailure && (
         <p role="alert">{t("setup.schedulingBlocked", { code: value.schedulingFailure })}</p>
       )}
@@ -26,12 +32,12 @@ export function SetupSavedStatus({
       <p>
         <a href={value.progressUrl}>{t("setup.viewProgress")}</a>
       </p>
-      {value.canResume && !value.terminal && (
+      {value.canResume && !value.reviewRequired && (
         <button type="button" disabled={busy} onClick={onResume}>
           {t("setup.resumeScheduling")}
         </button>
       )}
-      {value.analysisProgress === "questions-ready" && !value.purpose && (
+      {!value.purpose && value.analysisProgress === "questions-ready" && (
         <a href={value.questionsUrl ?? "/interviews"}>{t("setup.openQuestions")}</a>
       )}
     </>

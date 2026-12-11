@@ -5,12 +5,12 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { getRequestListener } from "@hono/node-server"
 import { fixtureOutlineProvider } from "@reading-studio/generation/outline"
-import type { VerifiedRouteCapacity } from "@reading-studio/providers"
 import { openAuthStorage, openStorage } from "@reading-studio/storage"
 import { createApp } from "../app.ts"
 import { createOwnerAuth } from "../auth/auth.ts"
 import { createOwnerService } from "../auth/owner.ts"
 import { loadStudioAssets } from "../studio-assets.ts"
+import { syntheticAnthropicCapacity } from "./book-map-capacity.ts"
 import { localSubscriptionFixtureWorker } from "./local-subscription-worker.ts"
 import { managedServerSession } from "./managed-server-session.ts"
 
@@ -20,8 +20,8 @@ export async function sourceViewerFixture(options?: {
   readonly serverHost?: string
   readonly executeLocalSubscriptions?: boolean
   readonly managedChatGPT?: boolean
-  readonly bookMapCapacity?: VerifiedRouteCapacity
   readonly onSetupSend?: NonNullable<Parameters<typeof createApp>[0]>["onSetupSend"]
+  readonly bookMapCapacity?: NonNullable<Parameters<typeof createApp>[0]>["bookMapCapacity"] | null
 }) {
   const directory = await mkdtemp(join(tmpdir(), "source-viewer-"))
   const databasePath = join(directory, "studio.sqlite")
@@ -45,10 +45,6 @@ export async function sourceViewerFixture(options?: {
   const owner = authStorage.provisionedOwner()
   if (!owner) throw new TypeError("Missing owner")
   const storage = openStorage({ databasePath, privateDataRoot: join(directory, "private") })
-  const managed = options?.managedChatGPT
-    ? managedServerSession(storage, owner.id, origin)
-    : undefined
-  const capacity = options?.bookMapCapacity ?? managed?.capacity
   const root = join(directory, "private")
   for (const [id, ownerId] of [
     ["import-pending", owner.id],
@@ -137,12 +133,19 @@ export async function sourceViewerFixture(options?: {
       editionHash: "b".repeat(64),
     },
   })
-  const localWorker = localSubscriptionFixtureWorker(storage)
+  const managed = options?.managedChatGPT
+    ? managedServerSession(storage, owner.id, origin)
+    : undefined
+  const capacity =
+    options?.bookMapCapacity === null
+      ? undefined
+      : (options?.bookMapCapacity ?? managed?.capacity ?? syntheticAnthropicCapacity)
+  const localWorker = localSubscriptionFixtureWorker(storage, capacity)
   const app = createApp({
+    ...(capacity ? { bookMapCapacity: capacity } : {}),
     ...(options?.onSetupSend ? { onSetupSend: options.onSetupSend } : {}),
     ...(options?.executeLocalSubscriptions ? { onSetupSend: localWorker.enqueue } : {}),
     ...(options?.serverHost || managed ? { serverHost: options?.serverHost ?? "127.0.0.1" } : {}),
-    ...(capacity ? { bookMapCapacity: capacity } : {}),
     ...(options?.studioAssets
       ? { studioAssets: loadStudioAssets(resolve(import.meta.dirname, "../../../studio/dist")) }
       : {}),
@@ -172,6 +175,7 @@ export async function sourceViewerFixture(options?: {
   server.on("request", getRequestListener(app.fetch))
   return {
     localWorker,
+    managed,
     origin,
     databasePath,
     privateDataRoot: root,
@@ -186,6 +190,7 @@ export async function sourceViewerFixture(options?: {
       storage.close()
       authStorage.close()
       await rm(directory, { recursive: true, force: true })
+      managed?.assertOffline()
     },
   }
 }

@@ -15,23 +15,24 @@ test("captures all ordinary application surfaces in both interface languages at 
   )
   await mkdir(evidence, { recursive: true })
   const study = fixture.lesson.studyId
-  const setupId = fixture.storage.sources.getLatestSetup(study)?.id
-  const routes = [
-    ["hall", "/"],
-    ["import", "/imports"],
-    ["source", "/sources/revision-fixture"],
-    ["setup", "/sources/revision-fixture/setup"],
-    ["send-review", `/sources/revision-fixture/setup/${setupId}`],
-    ["interview", `/interviews/${study}`],
-    ["brief", `/briefs/${study}`],
-    ["outline", `/outlines/${study}`],
-    ["jobs", "/jobs"],
-    ["evidence", `/evidence/${study}/${fixture.lesson.id}`],
-    ["revisions", `/revisions/${study}`],
-    ["publication", `/publications/${study}`],
-  ] as const
+  const setup = fixture.storage.sources.getLatestSetup(study)
   try {
-    if (setupId === undefined) throw new TypeError("Missing setup-review fixture")
+    if (!setup) throw new TypeError("Missing setup-review fixture")
+    const sourceContext = new URLSearchParams({ studyId: study, editionId: setup.editionId })
+    const routes = [
+      ["hall", "/"],
+      ["import", "/imports"],
+      ["source", `/sources/revision-fixture?${sourceContext}`],
+      ["setup", `/sources/revision-fixture/setup?${sourceContext}`],
+      ["send-review", `/sources/revision-fixture/setup/${setup.id}?${sourceContext}`],
+      ["interview", `/interviews/${study}`],
+      ["brief", `/briefs/${study}`],
+      ["outline", `/outlines/${study}`],
+      ["jobs", "/jobs"],
+      ["evidence", `/evidence/${study}/${fixture.lesson.id}`],
+      ["revisions", `/revisions/${study}`],
+      ["publication", `/publications/${study}`],
+    ] as const
     for (const locale of ["en", "ja"] as const) {
       const context = await browser.newContext()
       try {
@@ -54,7 +55,7 @@ test("captures all ordinary application surfaces in both interface languages at 
             locale,
           )
           if (name !== "hall") {
-            await expect(page.locator("#desk .sheet .source-app")).toBeVisible()
+            await expect(page.locator("#desk .sheet div.source-app")).toBeVisible()
             await expect(page.locator("#desk .sheet .workspace-loading")).toHaveCount(0)
           }
           for (const width of [375, 768, 1280]) {

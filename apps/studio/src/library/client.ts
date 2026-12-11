@@ -16,6 +16,7 @@ export const LibraryStudy = z
   .readonly()
 export type LibraryStudy = z.infer<typeof LibraryStudy>
 export const SelectedLibraryStudy = createContext<LibraryStudy | null | undefined>(undefined)
+export const ExplicitLibraryStudy = createContext<LibraryStudy | null | undefined>(undefined)
 export const LibraryContext = z
   .strictObject({
     studies: z.array(LibraryStudy).readonly(),

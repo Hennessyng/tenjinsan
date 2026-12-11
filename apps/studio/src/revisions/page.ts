@@ -21,6 +21,7 @@ type Presentation = {
   readonly error: boolean
   readonly locale?: UiLocale
   readonly choices: readonly { readonly provider: string; readonly label: string }[]
+  readonly reviewUrl?: string
 }
 
 export function revisionPage(view: RevisionView, presentation: Presentation) {
@@ -52,12 +53,7 @@ export function revisionPage(view: RevisionView, presentation: Presentation) {
       <p>${t("revision.fork.note")}</p>
     </form>
     <h2>${t("revision.provider.title")}</h2>
-    <form method="post"><input type="hidden" name="action" value="provider"><input type="hidden" name="expectedSetupRevisionId" value="${setup.id}">
-      <label for="provider">${t("revision.provider.label")}</label>
-      <select id="provider" name="provider">${presentation.choices.map((choice) => html`<option value="${choice.provider}" ${choice.provider === setup.analysis.provider ? html`selected` : html``}>${choice.label}</option>`)}</select>
-      <p>${t("revision.provider.note")}</p>
-      <button>${t("revision.provider.review")}</button>
-    </form>
+    <p>${t("setup.exclusive.history")}</p><p><a href="${presentation.reviewUrl ?? `/sources/${setup.analysis.normalizationRevisionId}/setup`}">${t("setup.exclusive.rereview")}</a></p>
     <h2>${t("revision.consent.title")}</h2>
     <p role="status">${t(approved ? "revision.consent.approved" : "revision.consent.required")}</p>
     <p>${t("revision.destination", { provider: setup.analysis.provider, model: setup.analysis.model })}</p>
@@ -66,14 +62,6 @@ export function revisionPage(view: RevisionView, presentation: Presentation) {
       <p>${t("revision.excluded")} ${setup.analysis.scope.exclusions.map((resource) => resource.resourcePath).join(", ") || t("brief.none")}</p>
     </details>
     <p>${t("revision.charges")}</p>
-    ${
-      approved
-        ? html``
-        : html`<form method="post"><input type="hidden" name="expectedSetupRevisionId" value="${setup.id}">
-      ${presentation.available ? html`` : html`<p>${t("revision.credentials")}</p>`}
-      <button name="action" value="consent" ${presentation.available && !grant ? html`` : html`disabled`}>${t("revision.approve")}</button>
-    </form>`
-    }
     <h2>${t("revision.history")}</h2>
     ${old.length ? old.map((revision, index) => html`<section><h3>${t("revision.history.old", { n: old.length - index })}</h3><p>${revision.analysis.provider} · ${revision.analysis.model}</p><p class="metadata"><code>${revision.id}</code></p><p>${t("revision.history.retained")}</p></section>`) : html`<p>${t("revision.history.empty")}</p>`}
     <p>${t("revision.history.exports")}</p>

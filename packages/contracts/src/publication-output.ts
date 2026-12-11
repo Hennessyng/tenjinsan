@@ -1,14 +1,13 @@
 import { z } from "zod"
 import { Artifact } from "./artifacts.ts"
+import { ExportUi } from "./export-ui.ts"
 import { JobId, PublicationRevisionId, Text, Timestamp } from "./primitives.ts"
 import { PublicationRevision } from "./publication.ts"
 import { EvidenceView } from "./review.ts"
 
 // Bump when either output's composition, validation or rendering changes.
 export const PUBLICATION_RENDERER = "html-print-pdf-fixed-ui-ten19-4"
-export const ExportUi = z.enum(["en", "ja", "en+ja"])
-export type ExportUi = z.infer<typeof ExportUi>
-export const DEFAULT_EXPORT_UI: ExportUi = "en"
+export { DEFAULT_EXPORT_UI, ExportUi } from "./export-ui.ts"
 export const PublicationSnapshot = z
   .strictObject({
     publication: PublicationRevision,

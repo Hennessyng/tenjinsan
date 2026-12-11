@@ -5,14 +5,25 @@ import {
   SetupSchedulingFailure,
 } from "@reading-studio/contracts/setup-progress"
 import { NormalizationRevision } from "@reading-studio/contracts/source"
-import { SubscriptionDestination } from "@reading-studio/contracts/subscriptions"
+import {
+  SubscriptionDestination,
+  SubscriptionModelAccess,
+} from "@reading-studio/contracts/subscriptions"
 import { z } from "zod"
 
 // Stored setups may still carry a historical scope kind; review displays it unchanged.
 const Scope = z.enum(["whole-document", "all-main-chapters", "partial"])
 export const SetupChoices = z.object({
   normalization: NormalizationRevision,
-  choices: z.array(z.object({ provider: Provider, model: z.string(), label: z.string() })),
+  choices: z.array(
+    z.object({
+      provider: Provider,
+      model: z.string(),
+      label: z.string(),
+      access: SubscriptionModelAccess.optional(),
+    }),
+  ),
+  deployment: z.enum(["local", "hosted"]).optional(),
 })
 export const SetupReview = z.object({
   setup: z.object({
@@ -33,6 +44,8 @@ export const SetupReview = z.object({
   available: z.boolean(),
   deployment: z.enum(["local", "hosted"]).optional(),
   preparation: PreparationReview.optional(),
+  access: SubscriptionModelAccess.optional(),
+  reviewUrl: z.string().startsWith("/sources/").optional(),
 })
 export const SetupCreated = z.object({ setupId: z.string() })
 export const SetupDecision = z.discriminatedUnion("decision", [
@@ -58,5 +71,4 @@ export type SavedSetupDecision = Extract<z.infer<typeof SetupDecision>, { decisi
 export type SetupSelection = {
   readonly provider: z.infer<typeof Provider>
   readonly model: string
-  readonly purpose?: "analysis-evaluation-1"
 }

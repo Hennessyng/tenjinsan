@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { AdapterConfig, ProviderReceipt, StructuredRequest } from "./adapter.ts"
 import { ProviderError } from "./catalog.ts"
+import { requireManagedChatGPT } from "./inference-policy.ts"
 
 export function codexPayload(request: StructuredRequest) {
   return {
@@ -13,6 +14,7 @@ export async function dispatchCodex(
   config: Pick<AdapterConfig, "codex" | "timeoutMs">,
   request: StructuredRequest,
 ): Promise<ProviderReceipt> {
+  requireManagedChatGPT("codex")
   const connection = config.codex
   if (!connection) throw new ProviderError("missing-credentials")
   if (!(await connection.models()).some((choice) => choice.model === request.model)) {

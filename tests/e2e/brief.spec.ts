@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
+import { anonymousLocal, foreignFeatureStudy } from "./anonymous-local.ts"
 import { briefFixture } from "./brief-fixture.ts"
 
 test.describe("brief approval", () => {
@@ -7,15 +8,11 @@ test.describe("brief approval", () => {
   test.beforeEach(async ({ page }, testInfo) => {
     fixture = await briefFixture()
     await mkdir(".omo/evidence/reading-studio/task-17", { recursive: true })
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.goto(`${fixture.origin}/interviews/study-fixture?step=~review`)
+    await anonymousLocal(page, fixture, "/interviews/study-fixture?step=~review")
     await page.getByRole("link", { name: "Edit: Where could this matter to you?" }).click()
     await page.getByLabel("Your own response").fill("A conversation at work")
     await page.getByRole("button", { name: "Save custom response" }).click()
-    await page.getByRole("link", { name: "Reading brief / 読書方針を確認" }).click()
+    await page.getByRole("link", { name: "Reading brief", exact: true }).click()
     const width = /at (375|768|1280)px/.exec(testInfo.title)?.[1]
     if (width) {
       await page.setViewportSize({ width: Number(width), height: 900 })
@@ -26,20 +23,20 @@ test.describe("brief approval", () => {
     }
     await page.getByLabel("Original question (English)").fill("How can I listen with care?")
     await page
-      .getByLabel("最初の問い（日本語）", { exact: true })
+      .getByLabel("Original question (Japanese)", { exact: true })
       .fill("どうすれば丁寧に聴けますか？")
     await page.getByLabel("Refined question (English)").fill("How can I ask before interpreting?")
     await page
-      .getByLabel("練り直した問い（日本語）", { exact: true })
+      .getByLabel("Refined question (Japanese)", { exact: true })
       .fill("解釈する前にどう尋ねますか？")
     await page.getByLabel("Supporting question 1 (English)").fill("What gets in the way?")
-    await page.getByLabel("補助の問い 1（日本語）").fill("何が妨げになりますか？")
-    await page.getByLabel("Purpose / 読書の目的").fill("Practice careful listening")
+    await page.getByLabel("Supporting question 1 (Japanese)").fill("何が妨げになりますか？")
+    await page.getByLabel("Purpose").fill("Practice careful listening")
     await page
-      .getByLabel("Personal context / 個人的な背景")
+      .getByLabel("Personal context")
       .fill("A difficult conversation at work. 職場での対話。")
     await page.getByLabel("Topic exclusions").fill("Diagnosis\nAdvice without consent")
-    await page.getByRole("button", { name: "Review brief / 内容を確認" }).click()
+    await page.getByRole("button", { name: "Review brief", exact: true }).click()
   })
   test.afterEach(async () => fixture.close())
 
@@ -62,7 +59,7 @@ test.describe("brief approval", () => {
         fullPage: true,
       })
       // When
-      await page.getByRole("button", { name: "Defer / 保留する" }).click()
+      await page.getByRole("button", { name: "Defer", exact: true }).click()
       // Then
       await page.reload()
       await expect(page.getByRole("status")).toContainText("Decision deferred")
@@ -123,13 +120,13 @@ test.describe("brief approval", () => {
           path: ".omo/evidence/reading-studio/task-17/brief.png",
           fullPage: true,
         })
-      await page.getByRole("button", { name: "Revise / 修正する" }).click()
+      await page.getByRole("button", { name: "Revise", exact: true }).click()
       await page.screenshot({
         path: `.omo/evidence/reading-studio/task-17/editor-${width}.png`,
         fullPage: true,
       })
-      await page.getByLabel("Guiding question / 主となる問い").selectOption("refined")
-      await page.getByRole("button", { name: "Review brief / 内容を確認" }).click()
+      await page.getByLabel("Guiding question").selectOption("refined")
+      await page.getByRole("button", { name: "Review brief", exact: true }).click()
       await expect(page.getByRole("status")).toContainText("Awaiting approval")
       await expect(page.getByText("outline: outline-browser — outdated")).toBeVisible()
       await page.screenshot({
@@ -199,7 +196,11 @@ test.describe("brief approval", () => {
     expect(foreign.status()).toBe(403)
     const anonymous = await browser.newContext()
     expect((await anonymous.request.get(`${fixture.origin}/briefs/study-fixture`)).status()).toBe(
-      401,
+      200,
+    )
+    const foreignStudy = foreignFeatureStudy(fixture)
+    expect((await anonymous.request.get(`${fixture.origin}/briefs/${foreignStudy}`)).status()).toBe(
+      404,
     )
     await anonymous.close()
   })
@@ -208,17 +209,17 @@ test.describe("brief approval", () => {
     page,
   }) => {
     // Given
-    await page.getByRole("button", { name: "Revise / 修正する" }).click()
-    await page.getByRole("textbox", { name: "練り直した問い（日本語）", exact: true }).fill("")
+    await page.getByRole("button", { name: "Revise", exact: true }).click()
+    await page.getByRole("textbox", { name: "Refined question (Japanese)", exact: true }).fill("")
     // When
-    await page.getByRole("button", { name: "Review brief / 内容を確認" }).click()
+    await page.getByRole("button", { name: "Review brief", exact: true }).click()
     // Then
     await expect(page.getByRole("alert")).toBeFocused()
     expect(fixture.storage.counts()).toMatchObject({ approvals: 0, jobs: 0 })
     await page
-      .getByLabel("Personal context / 個人的な背景")
+      .getByLabel("Personal context")
       .fill('<img src="https://attacker.invalid" onerror="alert(1)">')
-    await page.getByRole("button", { name: "Review brief / 内容を確認" }).click()
+    await page.getByRole("button", { name: "Review brief", exact: true }).click()
     await expect(
       page.getByText('<img src="https://attacker.invalid" onerror="alert(1)">', { exact: true }),
     ).toBeVisible()
@@ -233,7 +234,7 @@ test.describe("brief approval", () => {
     await page.getByLabel("Your own response").fill("Different personal context")
     // When
     await page.getByRole("button", { name: "Save custom response" }).click()
-    await page.getByRole("link", { name: "Reading brief / 読書方針を確認" }).click()
+    await page.getByRole("link", { name: "Reading brief", exact: true }).click()
     // Then
     await expect(page.getByRole("status")).toContainText("Outdated")
     await expect(page.getByRole("button", { name: "Approve brief" })).toHaveCount(0)

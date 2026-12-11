@@ -1,253 +1,145 @@
-import { rmSync } from "node:fs"
-import { ProviderAdapter, ProviderRunner } from "@reading-studio/providers"
-import { afterEach, expect, it } from "vitest"
-import { z } from "zod"
-import { seedActiveJob as seedQueuedJob } from "./fixtures.ts"
-import { protocolOutput, providerWire } from "./providers-wire.ts"
+import { ProviderRunner } from "@reading-studio/providers"
+import { afterEach, expect, it, vi } from "vitest"
+import { managedProviderFixture, providerStage } from "./managed-provider-fixture.ts"
 
-const fixtures: ReturnType<typeof seedQueuedJob>[] = []
-afterEach(() => {
-  for (const fixture of fixtures.splice(0)) {
-    fixture.storage.close()
-    rmSync(fixture.directory, { recursive: true, force: true })
-  }
+const fixtures: Awaited<ReturnType<typeof managedProviderFixture>>[] = []
+afterEach(async () => {
+  for (const fixture of fixtures.splice(0)) await fixture.close()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
-function fixture(provider: "openrouter" | "anthropic" = "openrouter") {
-  const result = seedQueuedJob({
-    provider,
-    model: provider === "openrouter" ? "gpt-4.1-mini" : "claude-sonnet-4-6",
-    maxSchemaRepairs: 1,
-    maxTransientRetries: 1,
-    maxCalls: 3,
-  })
+async function fixture() {
+  const result = await managedProviderFixture()
   fixtures.push(result)
-  const job = result.storage.execution.claimNextJob({
-    token: "provider-test",
-    now: "2026-01-01T00:00:00.000Z",
-    expiresAt: "2026-01-01T00:10:00.000Z",
-  })
-  if (job?.state !== "running") throw new TypeError("Expected running fixture")
-  return { ...result, job }
+  return { ...result, job: result.claim() }
 }
+
 it("refuses an installation mismatch before reserving or sending", async () => {
   // Given
-  const { storage, job } = fixture()
+  const flow = await fixture()
   const runner = new ProviderRunner({
-    storage,
+    ...flow.authority,
     installationId: "another-installation",
-    ownerId: "owner-1",
-    clock: () => new Date("2026-01-01T00:00:01Z"),
     adapters: {},
   })
   // When
-  const result = await runner.execute(job, {
-    schema: z.strictObject({ answer: z.string() }),
-    instruction: "fixture",
-  })
+  const result = await runner.execute(flow.job, providerStage)
   // Then
   expect(result).toMatchObject({ state: "failed", error: { code: "unauthorized" } })
-  expect(storage.execution.listAttempts(job.runId)).toEqual([])
+  expect(flow.storage.execution.listAttempts(flow.job.runId)).toEqual([])
+  expect(await flow.requests()).toHaveLength(0)
 })
 
-for (const provider of ["openrouter", "anthropic"] as const) {
-  it(`${provider} repairs malformed output through exactly two persisted dispatched attempts`, async () => {
-    // Given
-    const { storage, job } = fixture(provider)
-    const wire = await providerWire([
-      protocolOutput(provider, "not-json"),
-      protocolOutput(provider),
-    ])
-    const runner = new ProviderRunner({
-      storage,
-      installationId: "installation-1",
-      ownerId: "owner-1",
-      clock: () => new Date("2026-01-01T00:00:01Z"),
-      adapters: {
-        [provider]: new ProviderAdapter({ provider, apiKey: "fixture", baseURL: wire.baseURL }),
-      },
-    })
-    try {
-      // When
-      const result = await runner.execute(job, {
-        schema: z.strictObject({ answer: z.string() }),
-        instruction: "fixture",
-      })
-      // Then
-      expect(result.state).toBe("completed")
-      expect(result.usage).toEqual({ kind: "known", inputTokens: 16, outputTokens: 8 })
-      expect(wire.requests).toHaveLength(2)
-      expect(storage.execution.listAttempts(job.runId).map((attempt) => attempt.state)).toEqual([
-        "response-received",
-        "response-received",
-      ])
-      expect(storage.execution.getRun(job.runId)?.reservedCalls).toBe(2)
-    } finally {
-      await wire.close()
-    }
-  })
-  it(`${provider} stops repeated malformed output at the persisted repair budget`, async () => {
-    // Given
-    const { storage, job } = fixture(provider)
-    const wire = await providerWire([protocolOutput(provider, "{}")])
-    const runner = new ProviderRunner({
-      storage,
-      installationId: "installation-1",
-      ownerId: "owner-1",
-      clock: () => new Date("2026-01-01T00:00:01Z"),
-      adapters: {
-        [provider]: new ProviderAdapter({ provider, apiKey: "fixture", baseURL: wire.baseURL }),
-      },
-    })
-    try {
-      // When
-      const result = await runner.execute(job, {
-        schema: z.strictObject({ answer: z.string() }),
-        instruction: "fixture",
-      })
-      // Then
-      expect(result).toMatchObject({
-        state: "failed",
-        error: { code: "malformed-output", retryable: false },
-      })
-      expect(wire.requests).toHaveLength(2)
-      expect(storage.execution.listAttempts(job.runId)).toHaveLength(2)
-    } finally {
-      await wire.close()
-    }
-  })
-  it(`${provider} pauses a disconnected accepted request without hidden retry`, async () => {
-    // Given
-    const { storage, job } = fixture(provider)
-    const wire = await providerWire(["disconnect"])
-    const runner = new ProviderRunner({
-      storage,
-      installationId: "installation-1",
-      ownerId: "owner-1",
-      clock: () => new Date("2026-01-01T00:00:01Z"),
-      adapters: {
-        [provider]: new ProviderAdapter({ provider, apiKey: "fixture", baseURL: wire.baseURL }),
-      },
-    })
-    try {
-      // When
-      const result = await runner.execute(job, {
-        schema: z.strictObject({ answer: z.string() }),
-        instruction: "fixture",
-      })
-      // Then
-      expect(result).toMatchObject({
-        state: "paused",
-        reason: "outcome_unknown",
-        usage: { kind: "unknown" },
-      })
-      expect(wire.requests).toHaveLength(1)
-      expect(storage.execution.listAttempts(job.runId)).toMatchObject([
-        { state: "outcome_unknown", resolution: "awaiting-owner" },
-      ])
-    } finally {
-      await wire.close()
-    }
-  })
-  it(`${provider} pauses after a 429 without replaying or switching providers`, async () => {
-    // Given
-    const { storage, job } = fixture(provider)
-    const wire = await providerWire([
-      { status: 429, body: { error: { type: "rate_limit_error", message: "fixture" } } },
-    ])
-    const runner = new ProviderRunner({
-      storage,
-      installationId: "installation-1",
-      ownerId: "owner-1",
-      clock: () => new Date("2026-01-01T00:00:01Z"),
-      adapters: {
-        [provider]: new ProviderAdapter({ provider, apiKey: "fixture", baseURL: wire.baseURL }),
-      },
-    })
-    try {
-      const failed = await runner.execute(job, {
-        schema: z.strictObject({ answer: z.string() }),
-        instruction: "fixture",
-      })
-      expect(failed).toMatchObject({
-        state: "paused",
-        reason: "owner",
-      })
-      expect(storage.execution.providerPause(job.id)).toMatchObject({
-        code: "rate-limited",
-        trace_id: expect.any(String),
-      })
-      expect(wire.requests).toHaveLength(1)
-      // When
-      expect(() => storage.execution.retryProviderJob(job.id)).toThrow()
-      const retry = storage.execution.claimNextJob({
-        token: "retry",
-        now: "2026-01-01T00:00:01Z",
-        expiresAt: "2026-01-01T00:10:00Z",
-      })
-      expect(retry).toBeNull()
-      // Then
-      expect(wire.requests).toHaveLength(1)
-      expect(storage.execution.listAttempts(job.runId)).toHaveLength(1)
-      expect(() => storage.execution.retryProviderJob(job.id)).toThrow()
-    } finally {
-      await wire.close()
-    }
-  })
-  it(`${provider} retains usage but prevents completion when cancelled after acceptance`, async () => {
-    // Given
-    const { storage, job } = fixture(provider)
-    const wire = await providerWire([protocolOutput(provider)], () =>
-      storage.execution.requestCancellation({ jobId: job.id }),
-    )
-    const runner = new ProviderRunner({
-      storage,
-      installationId: "installation-1",
-      ownerId: "owner-1",
-      clock: () => new Date("2026-01-01T00:00:01Z"),
-      adapters: {
-        [provider]: new ProviderAdapter({ provider, apiKey: "fixture", baseURL: wire.baseURL }),
-      },
-    })
-    try {
-      // When
-      const result = await runner.execute(job, {
-        schema: z.strictObject({ answer: z.string() }),
-        instruction: "fixture",
-      })
-      // Then
-      expect(result).toMatchObject({
-        state: "cancelled",
-        usage: { kind: "known", inputTokens: 8, outputTokens: 4 },
-      })
-      expect(wire.requests).toHaveLength(1)
-      expect(storage.execution.listAttempts(job.runId)).toMatchObject([
-        { state: "response-received" },
-      ])
-    } finally {
-      await wire.close()
-    }
-  })
-}
-it("persists a missing credential error without a dispatched attempt", async () => {
+it("repairs malformed managed output through exactly two persisted dispatched attempts", async () => {
   // Given
-  const { storage, job } = fixture()
-  const runner = new ProviderRunner({
-    storage,
-    installationId: "installation-1",
-    ownerId: "owner-1",
-    clock: () => new Date("2026-01-01T00:00:01Z"),
-    adapters: {},
+  const flow = await fixture()
+  await flow.respond("not-json", { answer: "ok" })
+  // When
+  const result = await flow.runner.execute(flow.job, providerStage)
+  // Then
+  expect(result.state).toBe("completed")
+  expect(result.usage).toEqual({ kind: "known", inputTokens: 16, outputTokens: 8 })
+  expect(await flow.requests()).toHaveLength(2)
+  expect(
+    flow.storage.execution.listAttempts(flow.job.runId).map((attempt) => attempt.state),
+  ).toEqual(["response-received", "response-received"])
+  expect(flow.storage.execution.getRun(flow.job.runId)?.reservedCalls).toBe(2)
+})
+
+it("stops repeated malformed managed output at the persisted repair budget", async () => {
+  // Given
+  const flow = await fixture()
+  await flow.respond({}, {})
+  // When
+  const result = await flow.runner.execute(flow.job, providerStage)
+  // Then
+  expect(result).toMatchObject({
+    state: "failed",
+    error: { code: "malformed-output", retryable: false },
+  })
+  expect(await flow.requests()).toHaveLength(2)
+  expect(flow.storage.execution.listAttempts(flow.job.runId)).toHaveLength(2)
+})
+
+it("pauses a disconnected accepted managed request without hidden retry", async () => {
+  // Given
+  const flow = await fixture()
+  await flow.respond({ fixtureTransport: "disconnect" })
+  // When
+  const result = await flow.runner.execute(flow.job, providerStage)
+  // Then
+  expect(result).toMatchObject({
+    state: "paused",
+    reason: "outcome_unknown",
+    usage: { kind: "unknown" },
+  })
+  expect(await flow.requests()).toHaveLength(1)
+  expect(flow.storage.execution.listAttempts(flow.job.runId)).toMatchObject([
+    { state: "outcome_unknown", resolution: "awaiting-owner" },
+  ])
+})
+
+it("pauses after a native rate limit without replaying or switching providers", async () => {
+  // Given
+  const flow = await fixture()
+  await flow.respond({ fixtureTransport: "rate-limited" })
+  const failed = await flow.runner.execute(flow.job, providerStage)
+  expect(failed).toMatchObject({ state: "paused", reason: "owner" })
+  expect(flow.storage.execution.providerPause(flow.job.id)).toMatchObject({
+    code: "rate-limited",
+    trace_id: expect.any(String),
+  })
+  expect(await flow.requests()).toHaveLength(1)
+  // When / Then
+  expect(() => flow.storage.execution.retryProviderJob(flow.job.id)).toThrow()
+  expect(
+    flow.storage.execution.claimNextJob({
+      token: "retry",
+      now: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 120000).toISOString(),
+    }),
+  ).toBeNull()
+  expect(await flow.requests()).toHaveLength(1)
+  expect(flow.storage.execution.listAttempts(flow.job.runId)).toHaveLength(1)
+  expect(() => flow.storage.execution.retryProviderJob(flow.job.id)).toThrow()
+})
+
+it("retains usage but prevents completion when cancelled after a managed response", async () => {
+  // Given
+  const flow = await fixture()
+  await flow.respond({ answer: "ok" })
+  const dispatch = flow.adapter.dispatch.bind(flow.adapter)
+  vi.spyOn(flow.adapter, "dispatch").mockImplementation(async (request) => {
+    const receipt = await dispatch(request)
+    flow.storage.execution.requestCancellation({ jobId: flow.job.id })
+    return receipt
   })
   // When
-  const result = await runner.execute(job, {
-    schema: z.strictObject({ answer: z.string() }),
-    instruction: "fixture",
+  const result = await flow.runner.execute(flow.job, providerStage)
+  // Then
+  expect(result).toMatchObject({
+    state: "cancelled",
+    usage: { kind: "known", inputTokens: 8, outputTokens: 4 },
   })
+  expect(await flow.requests()).toHaveLength(1)
+  expect(flow.storage.execution.listAttempts(flow.job.runId)).toMatchObject([
+    { state: "response-received" },
+  ])
+})
+
+it("persists a missing adapter error without a dispatched attempt", async () => {
+  // Given
+  const flow = await fixture()
+  const runner = new ProviderRunner({ ...flow.authority, adapters: {} })
+  // When
+  const result = await runner.execute(flow.job, providerStage)
   // Then
   expect(result).toMatchObject({ state: "paused", reason: "owner" })
-  expect(storage.execution.providerPause(job.id)).toMatchObject({
+  expect(flow.storage.execution.providerPause(flow.job.id)).toMatchObject({
     code: "missing-credentials",
     trace_id: expect.any(String),
   })
-  expect(storage.execution.listAttempts(job.runId)).toEqual([])
+  expect(flow.storage.execution.listAttempts(flow.job.runId)).toEqual([])
+  expect(await flow.requests()).toHaveLength(0)
 })

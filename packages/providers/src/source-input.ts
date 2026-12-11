@@ -12,6 +12,21 @@ import type { authorizeSource } from "./authorization.ts"
 import { ProviderError } from "./catalog.ts"
 
 type Blocks = ReturnType<typeof authorizeSource>["blocks"]
+export function bookSourcePayload(blocks: Blocks) {
+  return blocks.map(
+    ({ resourcePath, blockId, start, end, text, locator, pageLabel, heading, structure }) => ({
+      resourcePath,
+      blockId,
+      start,
+      end,
+      text,
+      ...(locator ? { locator } : {}),
+      ...(pageLabel ? { pageLabel } : {}),
+      ...(heading ? { heading } : {}),
+      ...(structure ? { structure } : {}),
+    }),
+  )
+}
 
 export { InputCoverage } from "@reading-studio/contracts"
 
@@ -68,21 +83,6 @@ export function sourceInput(
       end: window.end,
     },
   ]
-}
-export function bookSourcePayload(blocks: Blocks) {
-  return blocks.map(
-    ({ resourcePath, blockId, start, end, text, locator, pageLabel, heading, structure }) => ({
-      resourcePath,
-      blockId,
-      start,
-      end,
-      text,
-      ...(locator ? { locator } : {}),
-      ...(pageLabel ? { pageLabel } : {}),
-      ...(heading ? { heading } : {}),
-      ...(structure ? { structure } : {}),
-    }),
-  )
 }
 export function sourceRangesInput(
   approved: Blocks,

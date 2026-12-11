@@ -1,7 +1,12 @@
 import { JobId, SetupRevisionId } from "@reading-studio/contracts"
-import { ExecutionTransitionError, type Storage } from "@reading-studio/storage"
+import {
+  ExecutionTransitionError,
+  LiveStudyGuardError,
+  type Storage,
+} from "@reading-studio/storage"
 import { Hono } from "hono"
 import { z } from "zod"
+import { jobReviewUrl } from "./job-inference-review.ts"
 import { OwnerJob, projectOwnerJobs } from "./job-projection.ts"
 import type { AppEnvironment } from "./middleware/access.ts"
 
@@ -15,6 +20,8 @@ const Resolution = Expected.extend({
 export function configureJobs(app: Hono<AppEnvironment>, storage: Storage): void {
   const routes = new Hono<AppEnvironment>()
   routes.onError((error, context) => {
+    if (error instanceof LiveStudyGuardError)
+      return context.json({ error: "Job authorization changed; review current policy" }, 409)
     if (error instanceof z.ZodError || error instanceof SyntaxError)
       return context.json({ error: "Invalid job decision" }, 400)
     if (error instanceof ExecutionTransitionError)
@@ -61,6 +68,17 @@ export function configureJobs(app: Hono<AppEnvironment>, storage: Storage): void
       return context.json({ error: "Study revision changed; review current approval" }, 409)
     const view = projectOwnerJobs(storage, ownerId).jobs.find((item) => item.id === job.id)
     if (!view) return context.json({ error: "Job unavailable" }, 404)
+    if (
+      action === "retry" ||
+      (action === "resolve" && "choice" in parsed && parsed.choice === "retry-approved")
+    ) {
+      const reviewUrl = jobReviewUrl(setup)
+      if (reviewUrl)
+        return context.json(
+          { error: "route-re-review-required", reviewUrl, transmission: "not-sent" },
+          409,
+        )
+    }
     let decision: "cancel" | "retry" | "stop-approved" | "retry-approved"
     let reason: string
     if (action === "cancel") {

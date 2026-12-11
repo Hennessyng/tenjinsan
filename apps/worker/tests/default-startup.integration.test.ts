@@ -1,45 +1,45 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { rmSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
-import { analysisCacheKey, contentDigest } from "@reading-studio/contracts"
-import { BookMapPipeline } from "@reading-studio/generation"
-import { afterEach, expect, it } from "vitest"
-import { bookMapFixture } from "./book-map-fixture.ts"
-import { runManagedProduction, useManagedBookReplies } from "./managed-startup-fixture.ts"
-import { managedWorkflowFixture } from "./managed-workflow-fixture.ts"
+import { afterEach, expect, it, vi } from "vitest"
+import { runManagedProduction } from "./managed-startup-fixture.ts"
+import { questionHandoffFixture } from "./question-handoff-fixture.ts"
 
-const fixtures: ReturnType<typeof bookMapFixture>[] = []
-afterEach(() => {
-  for (const fixture of fixtures.splice(0)) {
-    fixture.storage.close()
-    rmSync(fixture.directory, { recursive: true, force: true })
-  }
+const fixtures: Awaited<ReturnType<typeof questionHandoffFixture>>[] = []
+afterEach(async () => {
+  for (const fixture of fixtures.splice(0)) await fixture.close()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
-it("ordinary worker launch claims a consented persisted analysis job", async () => {
-  const fixture = bookMapFixture()
+it("ordinary worker CLI claims current consented work but refuses missing capacity before any account operation", async () => {
+  const fixture = await questionHandoffFixture()
   fixtures.push(fixture)
-  new BookMapPipeline({
-    storage: fixture.storage,
-    ownerId: "owner-1",
-    installationId: "installation-1",
-  }).prepare("setup-1", "grant-1")
-  const setup = fixture.storage.sources.getSetup("setup-1")
-  if (!setup) throw new TypeError("Fixture setup missing")
-  const key = analysisCacheKey(setup.analysis)
-  const jobId = `${contentDigest(JSON.stringify([setup.id, "grant-1", key]))}-0`
+  fixture.pipeline.prepare(fixture.setup.id, fixture.grant.id)
+  const job = fixture.storage.execution.listSetupJobs(fixture.setup.id)[0]
+  if (!job) throw new TypeError("Missing current queued map")
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    STUDIO_SYNTHETIC_TEST_MODE: "disabled",
+    DATABASE_PATH: fixture.flow.options.databasePath,
+    PRIVATE_DATA_ROOT: fixture.flow.options.privateDataRoot,
+    SERVER_HOST: "127.0.0.1",
+    TRUST_PROXY: "0",
+    TRUSTED_ORIGINS: "http://127.0.0.1:8787",
+    OPENAI_API_KEY: "",
+    OPENROUTER_API_KEY: "",
+    ANTHROPIC_API_KEY: "",
+  }
+  delete env["STUDIO_LIVE_STUDY_TARGET"]
+  delete env["STUDIO_PROVIDER_BASE_URL"]
+  delete env["STUDIO_MATRIX_RENDER_FAILURE"]
   const worker = spawn(
     process.execPath,
     ["--experimental-transform-types", fileURLToPath(new URL("../src/index.ts", import.meta.url))],
     {
-      env: {
-        ...process.env,
-        STUDIO_SYNTHETIC_TEST_MODE: "disabled",
-        DATABASE_PATH: fixture.databasePath,
-        PRIVATE_DATA_ROOT: fixture.privateDataRoot,
-      },
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     },
   )
@@ -51,34 +51,36 @@ it("ordinary worker launch claims a consented persisted analysis job", async () 
     await Promise.race([
       once(worker.stdout, "data"),
       delay(5000).then(() => {
-        throw new Error("worker did not start")
+        throw new TypeError("Worker did not start")
       }),
     ])
-    const deadline = Date.now() + 4000
-    while (
-      fixture.storage.execution.getJob(jobId)?.state === "queued" &&
-      Date.now() < deadline &&
-      worker.exitCode === null
-    ) {
-      await delay(50)
-    }
-    expect(fixture.storage.execution.getJob(jobId)?.state, stderr).not.toBe("queued")
+    await vi.waitFor(
+      () =>
+        expect(fixture.storage.execution.getJob(job.id), stderr).toMatchObject({
+          state: "failed",
+          error: { code: "capacity-unknown", retryable: false },
+        }),
+      { timeout: 5000 },
+    )
+    expect(fixture.storage.execution.getJob(job.id)).not.toHaveProperty("lease")
+    expect(fixture.storage.counts().attempts).toBe(0)
+    expect(await fixture.flow.requests()).toHaveLength(0)
   } finally {
-    worker.kill("SIGTERM")
-    await once(worker, "exit")
+    if (worker.exitCode === null && worker.signalCode === null) {
+      const exited = once(worker, "exit")
+      worker.kill("SIGTERM")
+      await exited
+    }
   }
 })
 
 it("normal process entry uses an explicit synthetic certificate to finish the managed semantic-gated handoff", async () => {
-  const flow = await managedWorkflowFixture({ queueStages: false })
-  const automatic = useManagedBookReplies(flow)
-  try {
-    await runManagedProduction(flow, { processEntry: true, capacity: flow.capacity })
-    expect(flow.storage.interviews.latest(flow.studyId)?.steps[0]?.question.options).toHaveLength(2)
-    expect(await flow.requests()).toHaveLength(7)
-    expect(flow.network).not.toHaveBeenCalled()
-  } finally {
-    automatic.mockRestore()
-    await flow.close()
-  }
+  const fixture = await questionHandoffFixture()
+  fixtures.push(fixture)
+  await runManagedProduction(fixture.flow, { processEntry: true, capacity: fixture.flow.capacity })
+  expect(
+    fixture.storage.interviews.latest(fixture.setup.studyId)?.steps[0]?.question.options,
+  ).toHaveLength(2)
+  expect(await fixture.flow.requests()).toHaveLength(7)
+  expect(fixture.flow.network).not.toHaveBeenCalled()
 })

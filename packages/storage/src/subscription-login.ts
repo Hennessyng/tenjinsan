@@ -154,10 +154,10 @@ export class SubscriptionLogin {
       throw error
     }
   }
-  async refresh(installation: string): Promise<LocalSubscriptionSession> {
+  async refresh(installation: string, syntheticOnly = false): Promise<LocalSubscriptionSession> {
     const state = this.status(installation)
     if (state.status !== "connected" || !state.generation) return state
-    const { rpc, lock } = this.open(installation, state)
+    const { rpc, lock } = this.open(installation, state, syntheticOnly)
     try {
       await rpc.initialize()
       const refreshed = await discoverLocalAccount(rpc, state)

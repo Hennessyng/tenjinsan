@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { anonymousLocal, proxyAnonymousApi } from "./anonymous-local.ts"
 import { briefFixture } from "./brief-fixture.ts"
 
 test.describe("React outline approval", () => {
@@ -26,19 +27,8 @@ test.describe("React outline approval", () => {
       revisionId: draft.id,
       action: "approve",
     })
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.route(/\/api\/(outlines\/.*|library-(context|selection))$/, async (route) => {
-      const url = new URL(route.request().url())
-      await route.fulfill({
-        response: await route.fetch({
-          url: `${fixture.origin}${url.pathname}${url.search}`,
-          headers: { ...route.request().headers(), origin: fixture.origin },
-        }),
-      })
-    })
+    await anonymousLocal(page, fixture)
+    await proxyAnonymousApi(page, fixture)
   })
   test.afterEach(async () => {
     await fixture.close()

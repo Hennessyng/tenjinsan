@@ -19,12 +19,16 @@ export function setupDecisionResponse(
   },
 ): Response | Promise<Response> {
   const revision = input.setup.analysis.normalizationRevisionId
+  const studyQuery = new URLSearchParams({
+    studyId: input.setup.studyId,
+    editionId: input.setup.editionId,
+  }).toString()
   const json = context.req.path.startsWith("/api/")
   switch (input.decision) {
     case "revise":
       return json
         ? context.json({ decision: "revise" as const })
-        : context.redirect(`/sources/${revision}/setup?lang=${input.locale}`, 303)
+        : context.redirect(`/sources/${revision}/setup?lang=${input.locale}&${studyQuery}`, 303)
     case "cancel":
       return json
         ? context.json({ decision: "cancel" as const })
@@ -33,19 +37,22 @@ export function setupDecisionResponse(
               title: translate(input.locale, "setup.cancelled"),
               message: translate(input.locale, "setup.cancelledNote"),
               revision,
+              studyQuery,
               locale: input.locale,
             }),
           )
     case "send": {
       const persisted = savedSetupDecision(input.storage, input.setup, input.grantId)
-      const refusal = subscriptionSendRefusal(
-        context,
-        {
-          ...(input.storage ? { storage: input.storage } : {}),
-          localSubscriptions: input.localSubscriptions ?? false,
-        },
-        input.setup,
-      )
+      const refusal = persisted.reviewRequired
+        ? null
+        : subscriptionSendRefusal(
+            context,
+            {
+              ...(input.storage ? { storage: input.storage } : {}),
+              localSubscriptions: input.localSubscriptions ?? false,
+            },
+            input.setup,
+          )
       const result = refusal
         ? { ...persisted, schedulingFailure: refusal, canResume: false }
         : persisted
@@ -57,10 +64,14 @@ export function setupDecisionResponse(
                 input.locale,
                 setupDecisionHeading(result.analysisProgress, result.schedulingFailure),
               ),
-              message: result.schedulingFailure
-                ? `${translate(input.locale, "setup.schedulingBlocked", { code: result.schedulingFailure })} ${translate(input.locale, `setup.progress.${result.analysisProgress}`)}`
-                : translate(input.locale, `setup.progress.${result.analysisProgress}`),
+              message:
+                result.terminal === "verified-analysis"
+                  ? translate(input.locale, "setup.verifiedAnalysis")
+                  : result.schedulingFailure
+                    ? `${translate(input.locale, "setup.schedulingBlocked", { code: result.schedulingFailure })} ${translate(input.locale, `setup.progress.${result.analysisProgress}`)}`
+                    : translate(input.locale, `setup.progress.${result.analysisProgress}`),
               revision,
+              studyQuery,
               locale: input.locale,
               grantId: input.grantId,
               progressUrl: result.progressUrl,

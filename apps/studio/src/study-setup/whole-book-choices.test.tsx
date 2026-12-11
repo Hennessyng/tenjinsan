@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { LanguageProvider } from "../i18n/LanguageProvider.tsx"
 import { SetupChoices as ChoicesSchema } from "./client.ts"
 import { SetupChoices } from "./SetupChoices.tsx"
 import { SetupRoutes } from "./SetupRoutes.tsx"
+import { syntheticCatalog } from "./setup-ui-fixture.ts"
 
 const included = (path: string, role: "main-chapter" | "supplementary", text: string) => ({
   path,
@@ -21,10 +22,14 @@ const normalization = (resources: readonly unknown[], coverage: "complete" | "pa
   coverage,
   resources,
 })
-const choice = { provider: "anthropic" as const, model: "synthetic", label: "Synthetic model" }
+const choice = {
+  provider: "chatgpt-subscription" as const,
+  model: "synthetic",
+  label: "Synthetic model",
+}
 const value = (resources: readonly unknown[], coverage: "complete" | "partial" = "complete") =>
   ChoicesSchema.parse({ normalization: normalization(resources, coverage), choices: [choice] })
-const connections = () => Response.json({ deployment: "local", connections: [] })
+const connections = () => Response.json(syntheticCatalog())
 afterEach(() => {
   cleanup()
   localStorage.clear()
@@ -67,10 +72,12 @@ it("submits only the provider and model, with no scope decision", async () => {
   // Given
   const onSubmit = show([included("chapter.xhtml", "main-chapter", "Main text")])
   // When
-  fireEvent.click(await screen.findByRole("button", { name: "Review transmission" }))
+  const button = await screen.findByRole("button", { name: "Review transmission" })
+  await waitFor(() => expect(button).toHaveProperty("disabled", false))
+  fireEvent.click(button)
   // Then
   expect(onSubmit).toHaveBeenCalledTimes(1)
-  expect(onSubmit).toHaveBeenCalledWith({ provider: "anthropic", model: "synthetic" })
+  expect(onSubmit).toHaveBeenCalledWith({ provider: "chatgpt-subscription", model: "synthetic" })
 })
 
 it("discloses omitted parts honestly and needs no extra acknowledgement to continue", async () => {
@@ -93,9 +100,9 @@ it("discloses omitted parts honestly and needs no extra acknowledgement to conti
   expect(screen.getByText(/could not be extracted/)).toBeDefined()
   expect(screen.getByText("Unavailable: plate.xhtml (unsupported-media)")).toBeDefined()
   expect(screen.queryAllByRole("checkbox")).toHaveLength(0)
-  expect(button).toHaveProperty("disabled", false)
+  await waitFor(() => expect(button).toHaveProperty("disabled", false))
   fireEvent.click(button)
-  expect(onSubmit).toHaveBeenCalledWith({ provider: "anthropic", model: "synthetic" })
+  expect(onSubmit).toHaveBeenCalledWith({ provider: "chatgpt-subscription", model: "synthetic" })
 })
 
 it.each([
@@ -139,7 +146,9 @@ it("explains an empty-extraction refusal from the server without chapter-selecti
     </LanguageProvider>,
   )
   // When
-  fireEvent.click(await screen.findByRole("button", { name: "Review transmission" }))
+  const button = await screen.findByRole("button", { name: "Review transmission" })
+  await waitFor(() => expect(button).toHaveProperty("disabled", false))
+  fireEvent.click(button)
   // Then
   const alert = await screen.findByRole("alert")
   expect(alert.textContent).toContain("No text could be extracted")

@@ -1,14 +1,11 @@
 import { wholeBookScope } from "@reading-studio/contracts/source-scope"
-import {
-  isSubscriptionProvider,
-  type SubscriptionSnapshot,
-} from "@reading-studio/contracts/subscriptions"
+import type { SubscriptionSnapshot } from "@reading-studio/contracts/subscriptions"
 import type { FormEvent, ReactElement } from "react"
 import { useCallback, useState } from "react"
-import { z } from "zod"
+import type { z } from "zod"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
-import { SourceRequestError, sourceCommand } from "../source-viewer/client.ts"
 import type { SetupChoices as ChoicesSchema, SetupSelection } from "./client.ts"
+import { ModelAccessNotice } from "./ModelAccessNotice.tsx"
 import { SubscriptionConnections } from "./SubscriptionConnections.tsx"
 
 type Choices = z.infer<typeof ChoicesSchema>
@@ -25,62 +22,44 @@ export function SetupChoices({
 }): ReactElement {
   const { t } = useLanguage()
   const { normalization } = value
-  const [localChoices, setLocalChoices] = useState(
-    value.choices.filter((choice) => isSubscriptionProvider(choice.provider)),
-  )
-  const choices = [
-    ...value.choices.filter((choice) => !isSubscriptionProvider(choice.provider)),
-    ...localChoices,
-  ]
+  const initial = value.choices.filter((choice) => choice.provider === "chatgpt-subscription")
+  const [choices, setChoices] = useState<Choices["choices"]>([])
+  const [selection, setSelection] = useState(initial[0] ? choiceKey(initial[0]) : "")
   const updateCatalog = useCallback((snapshot: SubscriptionSnapshot) => {
-    setLocalChoices(
-      snapshot.connections.flatMap((connection) =>
-        connection.canDispatch
-          ? connection.models.map((model) => ({
-              provider: connection.provider,
-              model: model.model,
-              label: `${connection.provider} / ${model.label}`,
-            }))
-          : [],
-      ),
+    const next =
+      snapshot.deployment === "local"
+        ? snapshot.connections.flatMap((connection) =>
+            connection.provider === "chatgpt-subscription" &&
+            connection.route === "codex-app-server" &&
+            connection.status === "connected" &&
+            connection.catalog === "checked" &&
+            connection.canDispatch
+              ? connection.models.map((model) => ({
+                  provider: connection.provider,
+                  model: model.model,
+                  label: `ChatGPT subscription / ${model.label}`,
+                  access: model.access,
+                }))
+              : [],
+          )
+        : []
+    setChoices(next)
+    setSelection((previous) =>
+      next.some((choice) => choiceKey(choice) === previous) ? previous : "",
     )
   }, [])
+  const selected = choices.find((choice) => choiceKey(choice) === selection)
   const extracted = wholeBookScope(normalization) !== null
-  const omitted = normalization.resources.filter((resource) => resource.status === "excluded")
-  const codexAvailable = choices.some((choice) => choice.provider === "codex")
-  const [selection, setSelection] = useState(choices[0] ? choiceKey(choices[0]) : "")
-  const selectedChoice = choices.find((choice) => choiceKey(choice) === selection)
-  const [authUrl, setAuthUrl] = useState<string | null>(null)
-  const [connectionBusy, setConnectionBusy] = useState(false)
-  const [connectionError, setConnectionError] = useState(false)
-  async function connection(action: "connect" | "disconnect") {
-    setConnectionBusy(true)
-    setConnectionError(false)
-    try {
-      const result = await sourceCommand(
-        `/api/provider-connections/codex/${action}`,
-        {},
-        z.object({ authUrl: z.url().optional() }),
-      )
-      setAuthUrl(result.authUrl ?? null)
-      if (action === "disconnect") window.location.reload()
-    } catch (error) {
-      if (error instanceof SourceRequestError) setConnectionError(true)
-      else throw error
-    } finally {
-      setConnectionBusy(false)
-    }
-  }
-  function submit(event: FormEvent<HTMLFormElement>): void {
+  const legacy = value.choices.filter((choice) => choice.provider !== "chatgpt-subscription")
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const choice = selectedChoice
-    if (choice && extracted) onSubmit({ provider: choice.provider, model: choice.model })
+    if (selected && extracted) onSubmit({ provider: "chatgpt-subscription", model: selected.model })
   }
   return (
     <section className="setup">
       <p className="eyebrow">{t("setup.eyebrow")}</p>
       <h1>{t("setup.title")}</h1>
-      <p>{t("setup.intro")}</p>
+      <p>{t("setup.exclusive.intro")}</p>
       <p>
         <a href={`/sources/${normalization.id}`}>{t("setup.sourcePreview")}</a>
       </p>
@@ -92,7 +71,7 @@ export function SetupChoices({
           </label>
           <select
             id="provider"
-            value={selectedChoice ? selection : ""}
+            value={selected ? selection : ""}
             onChange={(event) => setSelection(event.target.value)}
           >
             <option value="" disabled>
@@ -104,6 +83,7 @@ export function SetupChoices({
               </option>
             ))}
           </select>
+          {selected && <ModelAccessNotice access={selected.access} />}
         </section>
         <section className="setup-coverage" aria-labelledby="coverage-heading">
           <h2 id="coverage-heading">{t("setup.review.selected")}</h2>
@@ -123,88 +103,44 @@ export function SetupChoices({
           ) : (
             <p role="status">{t("setup.coverage.empty")}</p>
           )}
-          {omitted.length > 0 && (
+          {normalization.resources.some((resource) => resource.status === "excluded") && (
             <>
               <p>{t("setup.coverage.omitted")}</p>
               <ul data-omitted>
-                {omitted.map((resource) => (
-                  <li key={resource.path}>
-                    {t("setup.resourceUnavailable", {
-                      path: resource.path,
-                      reason: resource.reason,
-                    })}
-                  </li>
-                ))}
+                {normalization.resources.map((resource) =>
+                  resource.status === "excluded" ? (
+                    <li key={resource.path}>
+                      {t("setup.resourceUnavailable", {
+                        path: resource.path,
+                        reason: resource.reason,
+                      })}
+                    </li>
+                  ) : null,
+                )}
               </ul>
             </>
           )}
         </section>
         <p>{t("setup.caps")}</p>
-        <button type="submit" disabled={busy || !selectedChoice || !extracted}>
+        <button type="submit" disabled={busy || !selected || !extracted}>
           {t("setup.review")}
         </button>
       </form>
       <SubscriptionConnections onCatalog={updateCatalog} />
-      <section className="setup-connection-slip" aria-labelledby="connection-heading">
-        <p className="eyebrow">{t("setup.connection.eyebrow")}</p>
-        <h2 id="connection-heading">{t("setup.connection.title")}</h2>
-        <section className="setup-key-provider-note" aria-labelledby="key-provider-heading">
-          <h3 id="key-provider-heading">{t("setup.connection.keys")}</h3>
-          <p>{t("setup.connection.keyNote")}</p>
-        </section>
-        <section className="setup-codex-ticket" aria-labelledby="codex-connection-heading">
-          <div className="setup-codex-ticket-heading">
-            <div>
-              <p className="setup-ticket-number">{t("setup.connection.official")}</p>
-              <h3 id="codex-connection-heading">{t("setup.connection.subscription")}</h3>
-            </div>
-            <p className="setup-connection-stamp" role="status">
-              {codexAvailable ? t("setup.connection.connected") : t("setup.connection.unavailable")}
-            </p>
-          </div>
-          <p>{t("setup.connection.note")}</p>
-          <dl className="setup-connection-details">
-            <dt>{t("setup.connection.desk")}</dt>
-            <dd>{t("setup.connection.deskName")}</dd>
-            <dt>{t("setup.connection.access")}</dt>
-            <dd>{t("setup.connection.method")}</dd>
-          </dl>
-          <p
-            className={
-              codexAvailable ? "setup-connection-state" : "setup-connection-state workspace-empty"
-            }
-          >
-            {codexAvailable ? t("setup.connection.models") : t("setup.connection.noModels")}
-          </p>
-          {connectionError && <p role="alert">{t("setup.connection.error")}</p>}
-          {authUrl && (
-            <p>
-              <a href={authUrl} target="_blank" rel="noreferrer">
-                {t("setup.connection.continue")}
-              </a>
-            </p>
-          )}
-          <div className="setup-actions">
-            <button
-              type="button"
-              disabled={connectionBusy}
-              onClick={() => void connection("connect")}
-            >
-              {t("setup.connection.connect")}
-            </button>
-            <button type="button" onClick={() => window.location.reload()}>
-              {t("setup.connection.refresh")}
-            </button>
-            <button
-              type="button"
-              disabled={connectionBusy}
-              onClick={() => void connection("disconnect")}
-            >
-              {t("setup.connection.disconnect")}
-            </button>
-          </div>
-        </section>
-      </section>
+      <details>
+        <summary>{t("setup.exclusive.historyTitle")}</summary>
+        <p>{t("setup.exclusive.history")}</p>
+        <ul>
+          {legacy.map((choice) => (
+            <li key={choiceKey(choice)}>
+              {choice.label} ·{" "}
+              <code>
+                {choice.provider}/{choice.model}
+              </code>
+            </li>
+          ))}
+        </ul>
+      </details>
     </section>
   )
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const { createInterface } = require("node:readline")
 const { readdirSync } = require("node:fs")
+
 const methods = []
 createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line)

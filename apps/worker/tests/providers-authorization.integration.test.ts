@@ -1,17 +1,13 @@
-import { rmSync } from "node:fs"
 import { Job, TransmissionGrant } from "@reading-studio/contracts"
-import { ProviderAdapter, ProviderRunner } from "@reading-studio/providers"
-import { afterEach, expect, it } from "vitest"
-import { z } from "zod"
-import { seedActiveJob as seedQueuedJob } from "./fixtures.ts"
-import { protocolOutput, providerWire } from "./providers-wire.ts"
+import { afterEach, expect, it, vi } from "vitest"
+import { managedProviderFixture, providerStage } from "./managed-provider-fixture.ts"
 
-const fixtures: ReturnType<typeof seedQueuedJob>[] = []
-afterEach(() => {
-  for (const fixture of fixtures.splice(0)) {
-    fixture.storage.close()
-    rmSync(fixture.directory, { recursive: true, force: true })
-  }
+const fixtures: Awaited<ReturnType<typeof managedProviderFixture>>[] = []
+afterEach(async () => {
+  for (const fixture of fixtures.splice(0)) await fixture.close()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 for (const scenario of [
   "provider-change",
@@ -23,19 +19,14 @@ for (const scenario of [
 ] as const) {
   it(`blocks wire dispatch for ${scenario}`, async () => {
     // Given
-    const fixture = seedQueuedJob({
-      model: "gpt-4.1-mini",
+    const fixture = await managedProviderFixture({
       maxCalls: scenario === "budget-policy" ? 65 : 1,
       maxSchemaRepairs: 1,
     })
     fixtures.push(fixture)
     const { storage } = fixture
-    const claimed = storage.execution.claimNextJob({
-      token: "lease",
-      now: "2026-01-01T00:00:00Z",
-      expiresAt: "2026-01-01T00:10:00Z",
-    })
-    if (claimed?.state !== "running") throw new TypeError("Expected claim")
+    const claimed = fixture.claim()
+    const now = new Date().toISOString()
     const setup = storage.sources.getSetup(claimed.setupRevisionId)
     if (!setup) throw new TypeError("Expected setup")
     let job = claimed
@@ -72,25 +63,25 @@ for (const scenario of [
           jobId: job.id,
           token: job.lease.token,
           fence: job.lease.fence,
-          now: "2026-01-01T00:00:00Z",
+          now,
           attemptId: "spent",
-          preparedAt: "2026-01-01T00:00:00Z",
+          preparedAt: now,
         })
         storage.execution.markAttemptDispatching({
           jobId: job.id,
           token: job.lease.token,
           fence: job.lease.fence,
-          now: "2026-01-01T00:00:00Z",
+          now,
           attemptId: "spent",
-          dispatchedAt: "2026-01-01T00:00:00Z",
+          dispatchedAt: now,
         })
         storage.execution.recordAttemptReceipt({
           jobId: job.id,
           token: job.lease.token,
           fence: job.lease.fence,
-          now: "2026-01-01T00:00:00Z",
+          now,
           attemptId: "spent",
-          receivedAt: "2026-01-01T00:00:00Z",
+          receivedAt: now,
           responseBody: new TextEncoder().encode(
             JSON.stringify({
               kind: "output",
@@ -107,38 +98,34 @@ for (const scenario of [
       default:
         throw new TypeError(`Unhandled scenario ${scenario satisfies never}`)
     }
-    const wire = await providerWire([protocolOutput("openrouter")])
-    const runner = new ProviderRunner({
-      storage,
-      installationId: "installation-1",
-      ownerId: "owner-1",
-      clock: () => new Date("2026-01-01T00:00:01Z"),
-      adapters: {
-        openrouter: new ProviderAdapter({
-          provider: "openrouter",
-          apiKey: "fixture",
-          baseURL: wire.baseURL,
-        }),
-        anthropic: new ProviderAdapter({
-          provider: "anthropic",
-          apiKey: "fixture",
-          baseURL: wire.baseURL,
-        }),
-      },
-    })
-    try {
-      // When
-      const result = await runner.execute(job, {
-        schema: z.strictObject({ answer: z.string() }),
-        instruction: "fixture",
-      })
-      // Then
-      expect(result.state).not.toBe("completed")
-      expect(wire.requests).toHaveLength(0)
-      if (scenario === "budget-exhausted")
+    // When
+    const result = await fixture.runner.execute(job, providerStage)
+    // Then
+    expect(result.state).not.toBe("completed")
+    expect(await fixture.requests()).toHaveLength(0)
+    expect(storage.execution.listAttempts(job.runId)).toHaveLength(
+      scenario === "budget-exhausted" ? 1 : 0,
+    )
+    switch (scenario) {
+      case "budget-exhausted":
         expect(result).toMatchObject({ state: "paused", reason: "budget-exhausted" })
-    } finally {
-      await wire.close()
+        break
+      case "cancel-before-send":
+        expect(result.state).toBe("cancelled")
+        break
+      case "budget-policy":
+        expect(result).toMatchObject({
+          state: "failed",
+          error: { code: "budget-limit", retryable: false },
+        })
+        break
+      case "provider-change":
+      case "superseded-setup":
+      case "historical-grant":
+        expect(result).toMatchObject({ state: "failed", error: { code: "unauthorized" } })
+        break
+      default:
+        throw new TypeError(`Unhandled scenario ${scenario satisfies never}`)
     }
   })
 }

@@ -1,5 +1,6 @@
-import { assertNever, type ExportUi } from "@reading-studio/contracts"
+import type { ExportUi } from "@reading-studio/contracts/export-ui"
 import type { CatalogKey } from "@reading-studio/contracts/i18n"
+import { assertNever } from "@reading-studio/contracts/primitives"
 
 export function exportInterfaceLabel(
   ui: ExportUi | undefined,

@@ -152,14 +152,9 @@ export function saveGenerationStage(storage: Storage, job: JobRecord): void {
   if (receipt.kind !== "output") throw new TypeError("Structured stage output unavailable")
   const output: unknown = JSON.parse(receipt.text)
   if (job.stage === "outline") {
+    if (!interpretationVerified(storage, job)) return
     const brief = storage.briefs.approved(job.inputRevisionId)
     if (!brief) throw new ProviderError("unauthorized")
-    if (
-      storage.sources.getSetup(job.setupRevisionId)?.analysis.analysisPromptVersion ===
-        "whole-book-2" &&
-      !interpretationVerified(storage, job)
-    )
-      return
     const request = storage.outlines.request(job.id.slice("outline-".length))
     if (request) {
       const current = storage.outlines.current(brief.studyId)

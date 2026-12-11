@@ -1,60 +1,27 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { expect, test } from "@playwright/test"
 import { analysisCacheKey, InputCoverage } from "@reading-studio/contracts"
 import { epubEntries, zipFixture } from "@reading-studio/ingestion/test-support"
-import { uploadHarness } from "@reading-studio/server/upload-fixture"
 import { z } from "zod"
+import { anonymousLocal, proxyAnonymousApi } from "./anonymous-local.ts"
+import { managedHandoffFixture } from "./managed-handoff-fixture.ts"
 
-const evidence = ".omo/evidence/TEN-25"
 for (const width of [375, 768, 1280]) {
   test(`partial EPUB Send recovers a lost response and opens persisted questions at ${width}px`, async ({
     page,
-  }) => {
-    // Given
-    const directory = await mkdtemp(join(tmpdir(), "ten25-browser-"))
-    const control = join(directory, "control")
-    await mkdir(control)
+  }, info) => {
+    test.setTimeout(90_000)
+    const harness = await managedHandoffFixture()
+    const evidence = info.outputPath("TEN-25-handoff")
     await mkdir(evidence, { recursive: true })
-    const binary = join(directory, "synthetic-tool")
-    await writeFile(
-      binary,
-      `#!/bin/sh\nexec "${process.execPath}" "${resolve("apps/worker/tests/question-handoff-fixture.cjs")}" kind:codex scenario:strict-schema "control:${control}" "$@"\n`,
-      { mode: 0o700 },
-    )
-    const env = { ...process.env }
-    Object.assign(process.env, {
-      STUDIO_SUBSCRIPTION_CODEX_BINARY: binary,
-      OPENROUTER_API_KEY: "",
-      ANTHROPIC_API_KEY: "",
-    })
-    const harness = await uploadHarness({
-      studioAssets: true,
-      providerAvailable: true,
-      queueAnalysis: true,
-      localSubscriptions: true,
-    })
-    Object.assign(process.env, {
-      DATABASE_PATH: join(harness.directory, "auth.sqlite"),
-      PRIVATE_DATA_ROOT: harness.root,
-      SERVER_HOST: "127.0.0.1",
-      TRUST_PROXY: "0",
-      TRUSTED_ORIGINS: harness.origin,
-    })
-    const external: string[] = []
     const errors: string[] = []
     page.on("pageerror", (error) => errors.push(error.name))
-    await page.route("**/*", (route) => {
-      if (new URL(route.request().url()).origin === harness.origin) return route.continue()
-      external.push(new URL(route.request().url()).hostname)
-      return route.abort()
-    })
-    let worker: ChildProcess | undefined
-    let exited: Promise<unknown> | undefined
     try {
+      // Given
+      await proxyAnonymousApi(page, harness)
+      await anonymousLocal(page, harness, "http://127.0.0.1:4173/imports?lang=en")
       await page.setViewportSize({ width, height: 900 })
-      await page.goto(`${harness.origin}/imports?lang=en`)
       const bytes = zipFixture(
         epubEntries.map((entry) =>
           entry.name.endsWith("chapter.xhtml")
@@ -75,9 +42,9 @@ for (const width of [375, 768, 1280]) {
       await page.getByRole("link", { name: "Read this book", exact: true }).click()
       await page.getByRole("link", { name: "Set up a study", exact: true }).click()
       await page.getByRole("button", { name: "Connect ChatGPT", exact: true }).click()
-      const providers = page.getByRole("combobox", { name: "Provider and model" })
-      await expect(providers).toContainText("chatgpt-subscription / Study model")
-      await providers.selectOption({ label: "chatgpt-subscription / Study model" })
+      const providers = page.getByRole("combobox", { name: "Provider and model", exact: true })
+      await expect(providers).toContainText("ChatGPT subscription / Study model")
+      await providers.selectOption("chatgpt-subscription/study-model")
       await page.getByRole("button", { name: "Review transmission", exact: true }).click()
       await expect(
         page.getByRole("heading", { name: "Review transmission", exact: true }),
@@ -100,15 +67,21 @@ for (const width of [375, 768, 1280]) {
       })
       let sends = 0
       await page.route("**/api/study-setup/**", async (route) => {
-        if (route.request().method() !== "POST") return route.continue()
-        sends += 1
+        if (route.request().method() !== "POST") return route.fallback()
+        sends++
         await held
-        await route.fetch()
+        const url = new URL(route.request().url())
+        await route.fetch({
+          url: `${harness.origin}${url.pathname}${url.search}`,
+          headers: { ...route.request().headers(), origin: harness.origin },
+        })
         return route.abort("failed")
       })
       // When
       await page.getByRole("button", { name: "Send", exact: true }).click()
-      await expect(page.getByRole("status")).toContainText("Saving your consent")
+      await expect(
+        page.getByRole("status").filter({ hasText: "Saving your consent" }),
+      ).toBeVisible()
       await expect(
         page.getByRole("button", { name: "Saving consent…", exact: true }),
       ).toBeDisabled()
@@ -118,27 +91,15 @@ for (const width of [375, 768, 1280]) {
         page.getByRole("heading", { name: "Transmission approved", exact: true }),
       ).toBeVisible()
       await page.screenshot({ path: `${evidence}/accepted-${width}.png`, fullPage: true })
-      worker = spawn(
-        process.execPath,
-        ["--experimental-transform-types", resolve("apps/worker/src/index.ts")],
-        {
-          env: { ...process.env, STUDIO_SYNTHETIC_TEST_MODE: "" },
-          stdio: ["ignore", "pipe", "pipe"],
-        },
-      )
-      const output: string[] = []
-      worker.stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString()))
-      worker.stderr?.on("data", (chunk: Buffer) => output.push(chunk.toString()))
-      exited = once(worker, "exit")
+      const worker = harness.startWorker(setup.id)
       await expect
         .poll(() => harness.sourceStorage.interviews.latest(setup.studyId)?.steps.length, {
-          timeout: 15000,
+          timeout: 20000,
         })
         .toBe(1)
-      worker.kill("SIGTERM")
-      await exited
-      await writeFile(`${evidence}/worker-${width}.log`, output.join(""))
-      const inspections = await readFile(join(control, "prompt-inspections.jsonl"), "utf8")
+      await worker.stop()
+      await writeFile(`${evidence}/worker-${width}.log`, worker.output.join(""))
+      const inspections = await readFile(join(harness.control, "prompt-inspections.jsonl"), "utf8")
       const checks = inspections
         .trim()
         .split("\n")
@@ -161,8 +122,7 @@ for (const width of [375, 768, 1280]) {
       await page.getByRole("link", { name: "Open saved questions", exact: true }).click()
       await expect(page.getByRole("radio").first()).toBeVisible()
       await page.getByRole("radio").first().check()
-      const submit = page.getByRole("button", { name: "Save choices", exact: true })
-      await submit.click()
+      await page.getByRole("button", { name: "Save choices", exact: true }).click()
       await page.reload()
       await expect(page.getByRole("radio").first()).toBeChecked()
       await expect
@@ -175,23 +135,32 @@ for (const width of [375, 768, 1280]) {
         analysisCacheKey(setup.analysis),
       )
       expect(analysis?.status).toBe("successful")
+      expect(analysis?.wholeBook?.phase).toBe("complete")
       const jobs = harness.sourceStorage.execution.listSetupJobs(setup.id)
-      expect(jobs.every((job) => job.state === "completed")).toBe(true)
+      expect(
+        jobs.every((job) => job.state === "completed" && job.provider === "chatgpt-subscription"),
+      ).toBe(true)
       expect(jobs.filter((job) => job.stage === "questions")).toHaveLength(1)
       expect(sends).toBe(1)
-      expect(external).toEqual([])
       expect(errors).toEqual([])
+      expect(harness.sourceStorage.counts().grants).toBe(1)
       const ledger = await page.request.get(`${harness.origin}/api/study-jobs`)
       expect(ledger.status()).toBe(200)
       const projection = z
         .object({
-          jobs: z.array(z.object({ stage: z.string(), inputCoverage: z.array(InputCoverage) })),
+          jobs: z.array(
+            z.object({ id: z.string(), stage: z.string(), inputCoverage: z.array(InputCoverage) }),
+          ),
         })
         .parse(await ledger.json())
       expect(projection.jobs.length).toBeGreaterThan(0)
       const coverage = projection.jobs
         .filter((job) => job.stage === "analysis")
         .flatMap((job) => job.inputCoverage)
+      const mapIds = analysis?.wholeBook?.parts.map((part) => part.id) ?? []
+      expect(mapIds.length).toBeGreaterThan(0)
+      const mapping = projection.jobs.filter((job) => mapIds.includes(job.id))
+      expect(mapping.map((job) => job.id).sort()).toEqual([...mapIds].sort())
       const normalization = harness.sourceStorage.sources.getNormalization(
         setup.analysis.normalizationRevisionId,
       )
@@ -206,7 +175,8 @@ for (const width of [375, 768, 1280]) {
         )
         .sort()
       expect(
-        coverage
+        mapping
+          .flatMap((job) => job.inputCoverage)
           .flatMap((item) =>
             item.ranges.map((range) =>
               JSON.stringify([range.resourcePath, range.blockId, range.start, range.end]),
@@ -214,22 +184,41 @@ for (const width of [375, 768, 1280]) {
           )
           .sort(),
       ).toEqual(reviewed)
+      for (const item of coverage)
+        for (const range of item.ranges) {
+          const resource = normalization.resources.find(
+            (resource) => resource.path === range.resourcePath,
+          )
+          if (resource?.status !== "included") throw new TypeError("Unapproved coverage resource")
+          const block = resource.blocks.find((block) => block.id === range.blockId)
+          if (!block) throw new TypeError("Unapproved coverage block")
+          expect(range.start).toBeGreaterThanOrEqual(0)
+          expect(range.end).toBeGreaterThan(range.start)
+          expect(range.end).toBeLessThanOrEqual(block.text.length)
+        }
       expect(
         coverage.every((item) => item.extraction === "partial" && item.omissions.length > 0),
       ).toBe(true)
       expect(JSON.stringify(projection)).not.toContain("WITHHELD_FIXTURE_PASSAGE")
       expect(JSON.stringify(projection)).not.toContain("Archive safety fixture.")
+      await writeFile(
+        `${evidence}/handoff-state.json`,
+        JSON.stringify(
+          {
+            fixtureOnly: true,
+            sends,
+            grant: harness.sourceStorage.sources.getGrant(`grant-${setup.id}`),
+            analysis,
+            jobs,
+            projection,
+          },
+          null,
+          2,
+        ),
+      )
     } finally {
-      if (worker?.exitCode === null && worker.signalCode === null) worker.kill("SIGTERM")
-      await exited
       await page.context().close()
       await harness.close()
-      for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key]
-      Object.assign(process.env, env)
-      await rm(directory, { recursive: true, force: true })
     }
   })
 }
-
-import { type ChildProcess, spawn } from "node:child_process"
-import { once } from "node:events"

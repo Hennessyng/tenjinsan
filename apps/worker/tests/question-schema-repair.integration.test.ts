@@ -29,9 +29,9 @@ async function given() {
 
 it("locates the observed duplicate revision constraint without accepting it", async () => {
   // Given
-  const { bad } = await given()
+  const { duplicateRevision } = await given()
   // When
-  const result = DiscoveryDraft.safeParse(bad)
+  const result = DiscoveryDraft.safeParse(duplicateRevision)
   // Then
   expect(result.success).toBe(false)
   if (result.success) throw new TypeError("Duplicate revision IDs must remain invalid")
@@ -44,7 +44,7 @@ it("locates the observed duplicate revision constraint without accepting it", as
   )
 })
 
-it.each(["duplicate-revision", "invalid-json"])(
+it.each(["duplicate-reference", "invalid-json"])(
   "sends safe structured feedback for %s within the existing two-attempt budget",
   async (failure) => {
     // Given
@@ -57,7 +57,7 @@ it.each(["duplicate-revision", "invalid-json"])(
       const corrected = repair?.issues.some((issue) =>
         failure === "invalid-json"
           ? issue.code === "invalid-json"
-          : issue.rule === "unique-question-revision-id",
+          : issue.rule === "approved-question-reference",
       )
       return {
         kind: "output",
@@ -81,11 +81,11 @@ it.each(["duplicate-revision", "invalid-json"])(
     const repair = requestRepair(second)
     expect(repair).not.toBeNull()
     expect(JSON.stringify(repair)).not.toContain("NATIVE_RESPONSE_DIAGNOSTIC_SENTINEL")
-    if (failure === "duplicate-revision")
+    if (failure === "duplicate-reference")
       expect(repair?.issues).toContainEqual({
         code: "custom",
-        path: ["lenses", 1, "revisionId"],
-        rule: "unique-question-revision-id",
+        path: ["lenses", 1, "evidenceRefs"],
+        rule: "approved-question-reference",
       })
     expect(first.prompt).not.toBe(second.prompt)
     expect(storage.execution.listAttempts(job.runId)).toHaveLength(2)
@@ -97,10 +97,13 @@ it.each(["duplicate-revision", "invalid-json"])(
     })
     expect(hashes.every((hash) => hash !== undefined)).toBe(true)
     expect(new Set(hashes).size).toBe(2)
-    expect(storage.interviews.latest(setup.studyId)?.steps).toHaveLength(2)
     expect(
-      storage.execution.listSetupJobs(setup.id).filter((entry) => entry.stage === "analysis"),
-    ).toEqual([])
+      storage.execution
+        .listSetupJobs(setup.id)
+        .filter((entry) => entry.stage === "analysis" && entry.state !== "completed"),
+    ).toMatchObject([{ id: expect.stringMatching(/^check-/), state: "queued" }])
+    await fixture.verifyQuestions()
+    expect(storage.interviews.latest(setup.studyId)?.steps).toHaveLength(2)
     expect(fetch).not.toHaveBeenCalled()
   },
 )
@@ -143,7 +146,7 @@ it("measures the feedback envelope before reserving another attempt", async () =
   }).runNext()
   // Then
   expect(result.kind === "provider" && result.job.state === "failed" && result.job.error.code).toBe(
-    "input-limit",
+    "capacity-limit",
   )
   expect(dispatch).toHaveBeenCalledTimes(1)
   expect(storage.execution.listAttempts(job.runId)).toHaveLength(1)
@@ -151,7 +154,7 @@ it("measures the feedback envelope before reserving another attempt", async () =
 
 it("rebuilds repair feedback after interruption with the prepared attempt preserved", async () => {
   // Given
-  const { storage, setup, job, bad, good, worker } = await given()
+  const { storage, setup, job, bad, good, worker, verifyQuestions } = await given()
   const dispatch = vi.fn(
     async (request: StructuredRequest): Promise<ProviderReceipt> => ({
       kind: "output",
@@ -180,6 +183,7 @@ it("rebuilds repair feedback after interruption with the prepared attempt preser
   expect(result.kind === "provider" && result.job.state).toBe("completed")
   expect(dispatch).toHaveBeenCalledTimes(2)
   expect(storage.execution.listAttempts(job.runId)).toHaveLength(2)
+  await verifyQuestions()
   expect(storage.interviews.latest(setup.studyId)?.steps).toHaveLength(2)
 })
 
@@ -187,12 +191,12 @@ it("does not weaken citation membership while preparing repair feedback", async 
   // Given
   const { storage, job, good } = await given()
   const first = good.lenses[0]
-  const span = first?.sources[0]
-  if (!first || !span) throw new TypeError("Synthetic citation missing")
+  if (!first?.evidenceRefs.length) throw new TypeError("Synthetic citation missing")
+  expect(questionsStage(storage, job).schema.safeParse(good).success).toBe(true)
   // When
   const result = questionsStage(storage, job).schema.safeParse({
     ...good,
-    lenses: [{ ...first, sources: [{ ...span, start: span.start + 1 }] }],
+    lenses: [{ ...first, evidenceRefs: ["foreign-reference"] }],
   })
   // Then
   expect(result.success).toBe(false)

@@ -1,165 +1,165 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { mkdir } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
-import { sourceViewerFixture } from "@reading-studio/server/source-viewer-fixture"
+import { anonymousLocal, proxyAnonymousApi, selectAnonymousStudy } from "./anonymous-local.ts"
+import { browserConnectionFixture } from "./browser-connection-fixture.ts"
 
-const evidence = ".omo/evidence/TEN-21/dual-local-login"
 for (const deployment of ["local", "hosted"] as const) {
-  test.describe(`TEN-21 ${deployment} offline Setup`, () => {
-    let fixture: Awaited<ReturnType<typeof sourceViewerFixture>>
-    let binaryDirectory: string
-    let previousBinary: string | undefined
-    let previousGrokBinary: string | undefined
-    test.beforeAll(async () => {
+  for (const width of [375, 768, 1280]) {
+    test(`TEN-21 ${deployment} ChatGPT-only subscription UI at ${width}px`, async ({
+      page,
+    }, info) => {
+      const fixture = await browserConnectionFixture(deployment)
+      const evidence = info.outputPath("TEN-21")
       await mkdir(evidence, { recursive: true })
-      binaryDirectory = await mkdtemp(join(tmpdir(), "ten21-browser-codex-"))
-      previousBinary = process.env["STUDIO_SUBSCRIPTION_CODEX_BINARY"]
-      const binary = join(binaryDirectory, "codex-fixture")
-      await writeFile(
-        binary,
-        `#!/bin/sh\nexec "${process.execPath}" "${resolve("packages/storage/tests/subscription-codex-fixture.cjs")}" "$@"\n`,
-        { mode: 0o700 },
-      )
-      process.env["STUDIO_SUBSCRIPTION_CODEX_BINARY"] = binary
-      previousGrokBinary = process.env["STUDIO_SUBSCRIPTION_GROK_BINARY"]
-      const grok = join(binaryDirectory, "grok-fixture")
-      await writeFile(
-        grok,
-        `#!/bin/sh\nexec "${process.execPath}" "${resolve("packages/storage/tests/subscription-grok-fixture.cjs")}" "$@"\n`,
-        { mode: 0o700 },
-      )
-      process.env["STUDIO_SUBSCRIPTION_GROK_BINARY"] = grok
-      fixture = await sourceViewerFixture({
-        studioAssets: true,
-        serverHost: deployment === "local" ? "127.0.0.1" : "0.0.0.0",
-      })
-    })
-    test.afterAll(async () => {
-      await fixture.close()
-      if (previousBinary === undefined) delete process.env["STUDIO_SUBSCRIPTION_CODEX_BINARY"]
-      else process.env["STUDIO_SUBSCRIPTION_CODEX_BINARY"] = previousBinary
-      if (previousGrokBinary === undefined) delete process.env["STUDIO_SUBSCRIPTION_GROK_BINARY"]
-      else process.env["STUDIO_SUBSCRIPTION_GROK_BINARY"] = previousGrokBinary
-      await rm(binaryDirectory, { recursive: true, force: true })
-    })
-    for (const width of [375, 768, 1280]) {
-      test(`shows blocked routes and local-only actions at ${width}px`, async ({ page }) => {
-        // Given
-        const external: string[] = []
-        const errors: string[] = []
-        page.on("pageerror", (error) => errors.push(error.message))
-        await page.route("**/*", (route) => {
-          if (new URL(route.request().url()).hostname === "127.0.0.1") return route.continue()
-          external.push(route.request().url())
-          return route.abort()
-        })
+      const errors: string[] = []
+      page.on("pageerror", (error) => errors.push(error.message))
+      try {
+        await proxyAnonymousApi(page, fixture)
+        await anonymousLocal(page, fixture, "http://127.0.0.1:4173/sources")
+        await selectAnonymousStudy(page)
         await page.setViewportSize({ width, height: 900 })
-        // When
-        await page.goto(`${fixture.origin}/sources/revision-fixture/setup`)
-        // Then
+        await page.goto("http://127.0.0.1:4173/sources/revision-fixture/setup")
         const panel = page.getByRole("region", {
           name: "Local subscription connections",
+          exact: true,
         })
-        for (const provider of ["ChatGPT", "Claude", "Grok"]) {
+        const chat = panel.getByRole("region", { name: "ChatGPT", exact: true })
+        for (const provider of ["Claude", "Grok"]) {
           const entry = panel.getByRole("region", { name: provider, exact: true })
-          const connect = entry.getByRole("button", { name: `Connect ${provider}`, exact: true })
-          if (deployment === "local" && provider !== "Claude") await expect(connect).toBeEnabled()
-          else await expect(connect).toBeDisabled()
-          if (provider === "Claude") {
-            await entry.getByText("Remaining sending safeguards", { exact: true }).click()
-            await expect(
-              entry.getByText(
-                "Exclusion of credits, overage and separately billed tools is not established.",
-                { exact: true },
-              ),
-            ).toBeVisible()
-          } else
-            await expect(entry.getByText(/Provider-managed subscription billing/)).toBeVisible()
-          await entry.getByRole("heading", { name: provider, exact: true }).scrollIntoViewIfNeeded()
-          await expect(entry.getByRole("heading", { name: provider, exact: true })).toBeVisible()
+          await expect(entry.getByRole("status")).toHaveText("Historical route — read-only")
+          await expect(entry.getByRole("button")).toHaveCount(0)
+          await entry.scrollIntoViewIfNeeded()
           await page.screenshot({
             path: `${evidence}/${deployment}-${width}-${provider}.png`,
             fullPage: true,
           })
+          const denied = await page.request.post(
+            `${fixture.origin}/api/subscription-connections/${provider.toLowerCase()}-subscription/connect`,
+            { headers: { origin: fixture.origin }, data: {} },
+          )
+          expect(denied.status()).toBe(deployment === "local" ? 409 : 403)
+          expect(await denied.json()).toEqual({
+            error: deployment === "local" ? "route-re-review-required" : "local-only",
+            transmission: "not-sent",
+          })
         }
-        await expect(page.getByRole("button", { name: "Connect Codex", exact: true })).toBeEnabled()
-        await expect(page.getByRole("combobox", { name: "Provider and model" })).toContainText(
-          "Anthropic",
+        await expect(page.getByRole("button", { name: "Connect Codex", exact: true })).toHaveCount(
+          0,
         )
+        const models = page.getByRole("combobox", { name: "Provider and model", exact: true })
+        await expect(models).not.toContainText("Anthropic")
         const refresh = panel.getByRole("button", { name: "Refresh subscription prerequisites" })
         await refresh.focus()
         await expect(refresh).toBeFocused()
         await page.keyboard.press("Enter")
         await expect(refresh).toBeEnabled()
         if (deployment === "local") {
-          for (const provider of ["ChatGPT", "Grok"]) {
-            const chatgpt = panel.getByRole("region", { name: provider, exact: true })
-            await chatgpt.getByRole("button", { name: `Connect ${provider}`, exact: true }).click()
-            await expect(chatgpt.getByRole("status")).toHaveText(
-              "Signed in — review before sending",
-            )
-            await expect(
-              chatgpt.getByRole("list", { name: "Models reported by your local tool" }),
-            ).toContainText(provider === "ChatGPT" ? "offered/model" : "offered-grok")
-            await page.reload()
-            await expect(chatgpt.getByRole("status")).toHaveText(
-              "Signed in — review before sending",
-            )
-            await chatgpt
-              .getByRole("heading", { name: provider, exact: true })
-              .scrollIntoViewIfNeeded()
-            await page.screenshot({
-              path: `${evidence}/local-${width}-${provider}-connected.png`,
-              fullPage: true,
-            })
-            await chatgpt.getByRole("button", { name: "Refresh account and models" }).click()
-            await expect(
-              chatgpt.getByRole("button", { name: "Refresh account and models" }),
-            ).toBeEnabled()
-            await chatgpt.getByRole("button", { name: `Disconnect local ${provider} slot` }).click()
-            await expect(chatgpt.getByRole("status")).toHaveText(
-              "Locally disconnected — route still unverified",
-            )
-          }
-          await panel.getByRole("button", { name: "Disconnect local Claude slot" }).click()
           await expect(
-            panel.getByRole("region", { name: "Claude", exact: true }).getByRole("status"),
-          ).toHaveText("Locally disconnected — route still unverified")
+            chat.getByRole("button", { name: "Connect ChatGPT", exact: true }),
+          ).toBeEnabled()
+          await chat.getByRole("button", { name: "Connect ChatGPT", exact: true }).click()
+          await expect(chat.getByRole("status")).toHaveText("Signed in — review before sending")
+          await expect(
+            chat.getByRole("list", { name: "Models reported by your local tool" }),
+          ).toContainText("Synthetic managed ChatGPT")
+          await expect(models).toContainText("ChatGPT subscription / Synthetic managed ChatGPT")
+          await models.selectOption("chatgpt-subscription/study-model")
+          await page.reload()
+          await expect(chat.getByRole("status")).toHaveText("Signed in — review before sending")
+          await chat.scrollIntoViewIfNeeded()
+          await page.screenshot({
+            path: `${evidence}/local-${width}-ChatGPT-connected.png`,
+            fullPage: true,
+          })
+          await chat
+            .getByRole("button", { name: "Refresh account and models", exact: true })
+            .click()
+          await expect(
+            chat.getByRole("button", { name: "Refresh account and models", exact: true }),
+          ).toBeEnabled()
+          await chat
+            .getByRole("button", { name: "Disconnect local ChatGPT slot", exact: true })
+            .click()
+          await expect(chat.getByRole("status")).toHaveText(
+            "Locally disconnected — route still unverified",
+          )
+          expect(fixture.calls).toEqual({
+            connect: 1,
+            refresh: 1,
+            disconnect: 1,
+            inference: 0,
+            legacy: 0,
+          })
         } else {
-          await expect(panel.getByRole("button", { name: /^Disconnect local/ })).toHaveCount(0)
+          await expect(chat.getByRole("status")).toHaveText("Unavailable — local-only")
           await expect(
-            panel.getByText(/Use an explicitly configured OpenRouter route in production/),
+            panel.getByRole("button", { name: /Connect |Disconnect local|Refresh account/ }),
+          ).toHaveCount(0)
+          await expect(
+            chat.getByText(
+              "Hosted inference is unavailable. Use the separately reviewed local ChatGPT route; no API replacement is offered.",
+              { exact: true },
+            ),
           ).toBeVisible()
+          await expect(models.getByRole("option")).toHaveCount(1)
+          await expect(
+            page.getByRole("button", { name: "Review transmission", exact: true }),
+          ).toBeDisabled()
+          const blocked = await page.request.post(
+            `${fixture.origin}/api/subscription-connections/chatgpt-subscription/connect`,
+            { headers: { origin: fixture.origin }, data: {} },
+          )
+          expect(blocked.status()).toBe(403)
+          expect(await blocked.json()).toEqual({ error: "local-only", transmission: "not-sent" })
+          expect(fixture.calls).toEqual({
+            connect: 0,
+            refresh: 0,
+            disconnect: 0,
+            inference: 0,
+            legacy: 0,
+          })
         }
         await panel.scrollIntoViewIfNeeded()
         await page.screenshot({ path: `${evidence}/${deployment}-${width}-en.png`, fullPage: true })
         expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
           true,
         )
-        await page.goto(`${fixture.origin}/sources/revision-fixture/setup?lang=ja`)
-        await expect(page.getByRole("heading", { name: "ローカル契約接続" })).toBeVisible()
-        await page.getByRole("heading", { name: "ローカル契約接続" }).scrollIntoViewIfNeeded()
+        await page.goto("http://127.0.0.1:4173/sources/revision-fixture/setup?lang=ja")
+        await expect(
+          page.getByRole("heading", { name: "ローカル契約接続", exact: true }),
+        ).toBeVisible()
+        await page
+          .getByRole("heading", { name: "ローカル契約接続", exact: true })
+          .scrollIntoViewIfNeeded()
         await page.screenshot({ path: `${evidence}/${deployment}-${width}-ja.png`, fullPage: true })
-        expect(external).toEqual([])
         expect(errors).toEqual([])
         expect(fixture.storage.counts()).toMatchObject({ grants: 0, attempts: 0, jobs: 0 })
-      })
-    }
-  })
+      } finally {
+        await fixture.close()
+      }
+    })
+  }
 }
 
-test("reports failed diagnostics without enabling subscription use", async ({ page }) => {
-  // Given
-  const fixture = await sourceViewerFixture({ studioAssets: true, serverHost: "127.0.0.1" })
+test("failed diagnostics keep subscription and review actions unavailable", async ({
+  page,
+}, info) => {
+  const fixture = await browserConnectionFixture("local")
+  const evidence = info.outputPath("TEN-21")
+  await mkdir(evidence, { recursive: true })
   try {
+    await proxyAnonymousApi(page, fixture)
+    await anonymousLocal(page, fixture, "http://127.0.0.1:4173/sources")
+    await selectAnonymousStudy(page)
     await page.route("**/api/subscription-connections", (route) =>
       route.fulfill({ status: 503, body: "{}" }),
     )
-    // When
-    await page.goto(`${fixture.origin}/sources/revision-fixture/setup`)
-    // Then
+    await page.goto("http://127.0.0.1:4173/sources/revision-fixture/setup")
     await expect(page.locator('[data-subscription-error="discovery-failed"]')).toBeVisible()
+    await expect(page.getByRole("button", { name: "Connect ChatGPT", exact: true })).toHaveCount(0)
+    await expect(
+      page.getByRole("button", { name: "Review transmission", exact: true }),
+    ).toBeDisabled()
     for (const width of [375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 })
       await page.locator('[data-subscription-error="discovery-failed"]').scrollIntoViewIfNeeded()

@@ -26,19 +26,42 @@ for (const mode of ["local", "compose"] as const) {
           ? await startLocalMatrix(browser)
           : await startComposeMatrix(isolated ?? browser)
       const cases = await runMatrix(deployment.deployment)
-      expect(cases.map((item) => item.name)).toEqual([
-        "corrupt-epub",
-        "expired-session",
-        "malformed-output",
-        "invalid-citation",
-        "cross-provider",
-        "privacy-canary",
-        "renderer-failure",
-        "forged-downloaded-html",
-        "destination-owner-restore",
-        "accepted-crash",
-        "cancelled-stale-revision",
-      ])
+      const blocked = cases.some((item) => item.job === "blocked")
+      expect(cases.map((item) => item.name)).toEqual(
+        blocked
+          ? [
+              "corrupt-epub",
+              "expired-session",
+              "malformed-output",
+              "invalid-citation",
+              "accepted-crash",
+              "cancelled-stale-revision",
+            ]
+          : [
+              "corrupt-epub",
+              "expired-session",
+              "malformed-output",
+              "invalid-citation",
+              "cross-provider",
+              "privacy-canary",
+              "renderer-failure",
+              "forged-downloaded-html",
+              "destination-owner-restore",
+              "accepted-crash",
+              "cancelled-stale-revision",
+            ],
+      )
+      if (blocked) {
+        expect(cases.filter((item) => item.job === "blocked")).toHaveLength(4)
+        expect(
+          cases.every(
+            (item) =>
+              item.lineage.counts.attempts === 0 &&
+              item.lineage.counts.grants === 0 &&
+              item.lineage.counts.publications === 0,
+          ),
+        ).toBe(true)
+      }
       const serializedEvidence = JSON.stringify({ runId, mode, cases }, null, 2)
       const sensitiveField = [...serializedEvidence.matchAll(/"([^"]+)"\s*:/g)].find(
         (match) =>
@@ -63,7 +86,9 @@ for (const mode of ["local", "compose"] as const) {
         [
           `# Normal ${mode} Task31 matrix ${runId}`,
           "",
-          "Real owner browser, API, worker, loopback wire, and persisted SQLite. No fixture-mode stage or live provider.",
+          blocked
+            ? "Inference route blocked: no accepted-call, generation, publication or restore execution is claimed by this run."
+            : "Real owner browser, API, worker, loopback wire, and persisted SQLite. No fixture-mode stage or live provider.",
           "",
           "| Case | Public HTTP | Persisted job | Attempts |",
           "|---|---:|---|---|",

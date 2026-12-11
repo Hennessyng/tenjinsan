@@ -8,9 +8,8 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
-
 it.each(["initial", "repair"] as const)(
-  "honors cancellation during %s request sizing without another dispatch",
+  "honors cancellation during %s request sizing without reserving or dispatching again",
   async (phase) => {
     // Given
     const fixture = await managedProviderFixture({ maxCalls: 2, maxSchemaRepairs: 1 })
@@ -37,6 +36,18 @@ it.each(["initial", "repair"] as const)(
     expect(fixture.storage.execution.getRun(job.runId)?.reservedCalls).toBe(
       phase === "initial" ? 0 : 1,
     )
+    expect(result.usage).toEqual(
+      phase === "initial"
+        ? { kind: "known", inputTokens: 0, outputTokens: 0 }
+        : { kind: "known", inputTokens: 8, outputTokens: 4 },
+    )
+    expect(
+      fixture.storage.execution.claimNextJob({
+        token: "restart",
+        now: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 120000).toISOString(),
+      }),
+    ).toBeNull()
     expect(fixture.network).not.toHaveBeenCalled()
     expect(fixture.login).not.toHaveBeenCalled()
   },

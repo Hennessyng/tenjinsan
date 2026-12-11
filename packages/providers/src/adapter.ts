@@ -6,6 +6,7 @@ import { generateText, jsonSchema, NoObjectGeneratedError, Output } from "ai"
 import { z } from "zod"
 import { ProviderError, type ProviderName, validateModel } from "./catalog.ts"
 import { codexPayload, dispatchCodex } from "./codex-dispatch.ts"
+import { requireManagedChatGPT } from "./inference-policy.ts"
 import { ProviderReceipt } from "./provider-receipt.ts"
 import type { StructuredRequest } from "./structured-request.ts"
 
@@ -97,6 +98,7 @@ export class ProviderAdapter {
   }
 
   async dispatch(request: StructuredRequest): Promise<ProviderReceipt> {
+    requireManagedChatGPT(this.config.provider)
     try {
       validateModel(this.config.provider, request.model, request.settings)
       if ((await this.measure(request)) > MAX_PROVIDER_REQUEST_BYTES)

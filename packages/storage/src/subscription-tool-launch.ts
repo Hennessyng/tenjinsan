@@ -107,8 +107,8 @@ export function launchSubscriptionTool(
     default:
       return assertNever(provider)
   }
-  if (syntheticOnly) assertSyntheticSubscriptionTool(binary)
   const stamp = ownedPolicyStamp(home, provider)
+  if (syntheticOnly) assertSyntheticSubscriptionTool(binary)
   const child = fork(
     new URL("./subscription-tool-supervisor.ts", import.meta.url),
     [join(dirname(home), "session-process-lock.sqlite"), binary, ...args],

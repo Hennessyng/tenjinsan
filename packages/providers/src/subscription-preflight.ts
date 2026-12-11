@@ -9,8 +9,12 @@ import {
 import { SubscriptionLoginError } from "@reading-studio/storage"
 import type { ProviderAuthority } from "./authorization.ts"
 import { ProviderError } from "./catalog.ts"
+import { requireAuthorizedInference, requireManagedChatGPT } from "./inference-policy.ts"
 
 export async function preflightSubscription(authority: ProviderAuthority, job: Job): Promise<void> {
+  authority.storage.liveStudyGuard.assertJob(job)
+  authority.storage.liveStudyGuard.assertActive(job.setupRevisionId)
+  requireManagedChatGPT(job.provider)
   if (!isSubscriptionProvider(job.provider)) return
   const { storage, installationId, ownerId } = authority
   const setup = storage.sources.getSetup(job.setupRevisionId)
@@ -27,6 +31,7 @@ export async function preflightSubscription(authority: ProviderAuthority, job: J
     !JobAuthorization.safeParse({ job, authorization: authorization.data }).success
   )
     throw new ProviderError("unauthorized")
+  requireAuthorizedInference(authorization.data.setup, authority)
   const destination = authorization.data.setup.analysis.destination
   if (
     !destination ||
@@ -49,7 +54,7 @@ export async function preflightSubscription(authority: ProviderAuthority, job: J
   )
     throw new ProviderError("subscription-connection-changed")
   try {
-    const refreshed = await login.refresh(installationId)
+    const refreshed = await login.refresh(installationId, true)
     if (refreshed.connectionRevision !== destination.connectionRevision)
       throw new ProviderError("subscription-connection-changed")
     if (refreshed.status !== "connected" || job.provider === "claude-subscription")

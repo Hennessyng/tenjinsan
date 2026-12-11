@@ -1,8 +1,8 @@
-import { types } from "node:util"
 import {
   analysisCacheKey,
+  LOCAL_CHATGPT_INFERENCE_POLICY,
   type SetupAnalysisProgress,
-  type SetupSchedulingFailure,
+  SetupSchedulingFailure,
   type StudySetupRevision,
   setupProgressUrl,
   TransmissionGrant,
@@ -13,29 +13,9 @@ import {
   questionBankStatus,
   queueQuestions,
 } from "@reading-studio/generation/queue-questions"
-import type { ProviderAuthority } from "@reading-studio/providers"
+import { type ProviderAuthority, ProviderError } from "@reading-studio/providers"
 import { ImmutableRecordError, type SourceRepository, type Storage } from "@reading-studio/storage"
-import { z } from "zod"
-
-const SchedulingDomainFailure = z.discriminatedUnion("name", [
-  z.object({
-    name: z.literal("ProviderError"),
-    code: z.enum([
-      "missing-credentials",
-      "unsupported-model",
-      "unsupported-settings",
-      "outcome-unknown",
-      "unauthorized",
-      "input-limit",
-      "subscription-unverified",
-      "subscription-connection-changed",
-    ]),
-  }),
-  z.object({
-    name: z.literal("QuestionsHandoffError"),
-    code: z.enum(["bank-incompatible", "unauthorized"]),
-  }),
-])
+import { setupReviewUrl } from "./setup-review-url.ts"
 
 export function setupAnalysisProgress(
   storage: Storage | undefined,
@@ -69,7 +49,7 @@ export function setupAnalysisProgress(
   if (questions.some((job) => job.state === "queued" || job.state === "running"))
     return "questions-queued"
   if (
-    questions.some((job) => job.state === "completed") &&
+    questions.length > 0 &&
     jobs.some(
       (job) => job.id.startsWith("check-") && (job.state === "queued" || job.state === "running"),
     )
@@ -91,14 +71,22 @@ export function savedSetupDecision(
   grantId: string,
 ) {
   const analysisProgress = setupAnalysisProgress(storage, setup, grantId)
-  const schedulingFailure = storage?.setupScheduling.failure(grantId) ?? null
+  const reviewRequired =
+    setup.analysis.provider !== "chatgpt-subscription" ||
+    setup.analysis.processing?.inferencePolicyVersion !== LOCAL_CHATGPT_INFERENCE_POLICY
+  const schedulingFailure = reviewRequired
+    ? ("route-re-review-required" as const)
+    : (storage?.setupScheduling.failure(grantId) ?? null)
   return {
     decision: "send" as const,
     grantId,
     analysisProgress,
     progressUrl: setupProgressUrl(setup.id),
     schedulingFailure,
+    reviewRequired,
+    ...(reviewRequired ? { reviewUrl: setupReviewUrl(setup) } : {}),
     canResume:
+      !reviewRequired &&
       !(setup.analysis.purpose && analysisProgress === "analysis-ready") &&
       (analysisProgress === "not-scheduled" || analysisProgress === "analysis-ready") &&
       (schedulingFailure === null || schedulingFailure === "scheduling-interrupted"),
@@ -154,11 +142,10 @@ export function scheduleApprovedSetup(
     onSend?.(input)
     return null
   } catch (error) {
-    if (!types.isNativeError(error)) throw error
-    const domain = SchedulingDomainFailure.safeParse(error)
+    if (!(error instanceof Error)) throw error
     const failure =
-      domain.success && error.constructor.name === domain.data.name
-        ? domain.data.code
+      error instanceof ProviderError || error instanceof QuestionsHandoffError
+        ? SetupSchedulingFailure.parse(error.code)
         : "scheduling-interrupted"
     console.warn(
       JSON.stringify({

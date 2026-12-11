@@ -9,6 +9,7 @@ import { proposeNormalBatchedDraft } from "@reading-studio/generation"
 import { defaultSettings, LOCAL_CHATGPT_INFERENCE_POLICY } from "@reading-studio/providers"
 import type { Context, Hono } from "hono"
 import type { AppEnvironment } from "./middleware/access.ts"
+import { preparationReview } from "./study-preparation.ts"
 import { subscriptionSendRefusal } from "./study-send-guards.ts"
 import { createSetupContext } from "./study-setup-context.ts"
 import { configureSetupDecision, type SetupDecisionOptions } from "./study-setup-decision.ts"
@@ -29,28 +30,23 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
     await next()
   })
   const helpers = createSetupContext(options)
-  const { choices, available, owned, unavailable } = helpers
+  const { choices, owned, unavailable } = helpers
   configureSetupDecision(app, options, helpers)
-  configureSetupReadApi(
-    app,
-    sources,
-    owned,
-    available,
-    unavailable,
-    choices,
-    (setup, grantId, context) => {
+  configureSetupReadApi(app, sources, {
+    ...helpers,
+    savedDecision: (setup, grantId, context) => {
       const saved = savedSetupDecision(options.storage, setup, grantId)
-      const refusal = subscriptionSendRefusal(context, options, setup)
+      const refusal = saved.reviewRequired ? null : subscriptionSendRefusal(context, options, setup)
       return refusal ? { ...saved, schedulingFailure: refusal, canResume: false } : saved
     },
-    options,
-  )
+    preparation: (setup, normalization) => preparationReview(options, setup, normalization),
+  })
   async function createDraft(context: Context<AppEnvironment>) {
     const locale = context.req.query("lang") === "ja" ? "ja" : "en"
     const json = context.req.path.startsWith("/api/")
     if (!context.req.header("origin")) return context.text("Forbidden", 403)
     const revision = context.req.param("revision") ?? ""
-    const source = owned(revision, context.get("ownerId"))
+    const source = owned(context)
     if (!source)
       return json
         ? context.json({ error: "Setup unavailable" }, 404)
@@ -69,16 +65,11 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
         409,
       )
     const { provider } = parsed.data
-    if (parsed.data.purpose && provider !== "chatgpt-subscription")
-      return context.json({ error: "route-re-review-required", transmission: "not-sent" }, 409)
-    const versioned =
-      provider === "chatgpt-subscription" &&
-      (parsed.data.purpose !== undefined || options.bookMapCapacity !== undefined)
     if (
       isSubscriptionProvider(provider) &&
       (!options.localSubscriptions ||
-        !selectedSubscription(options.storage, context.get("ownerId"), provider) ||
-        hasForwardedHeaders(context.req.raw.headers))
+        hasForwardedHeaders(context.req.raw.headers) ||
+        !selectedSubscription(options.storage, context.get("ownerId"), provider))
     )
       return context.json({ error: "subscription-unverified", transmission: "not-sent" }, 409)
     const destination = selectedSubscription(options.storage, context.get("ownerId"), provider)
@@ -93,12 +84,11 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
       default:
         return assertNever(selection)
     }
-    const choice = (await choices(context.get("ownerId"))).find(
+    const choice = (await choices(context.get("ownerId"), context)).find(
       (choice) =>
         choice.provider === provider &&
-        (parsed.data.model === undefined
-          ? provider === "anthropic"
-          : choice.model === parsed.data.model),
+        parsed.data.model !== undefined &&
+        choice.model === parsed.data.model,
     )
     if (!choice)
       return json
@@ -116,18 +106,14 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
         model: choice.model,
         ...(parsed.data.purpose ? { purpose: ANALYSIS_EVALUATION_PURPOSE } : {}),
         ...(destination ? { destination } : {}),
-        analysisPromptVersion: versioned ? "whole-book-2" : "analysis-1",
-        analysisSchemaVersion: versioned ? "whole-book-2" : "analysis-1",
-        ...(versioned
-          ? {
-              processing: {
-                inferencePolicyVersion: LOCAL_CHATGPT_INFERENCE_POLICY,
-                preprocessingVersion: "batched-room-5",
-                synthesisVersion: BATCHED_VERIFICATION_VERSION,
-                capacityId: options.bookMapCapacity?.id ?? "unverified",
-              },
-            }
-          : {}),
+        analysisPromptVersion: "whole-book-2",
+        analysisSchemaVersion: "whole-book-2",
+        processing: {
+          inferencePolicyVersion: LOCAL_CHATGPT_INFERENCE_POLICY,
+          preprocessingVersion: "batched-room-5",
+          synthesisVersion: BATCHED_VERIFICATION_VERSION,
+          capacityId: options.bookMapCapacity?.id ?? "unverified",
+        },
         settings: defaultSettings,
       },
       generation: {
@@ -136,28 +122,29 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
         settings: defaultSettings,
       },
     })
-    if (versioned) {
-      const preparation = await proposeNormalBatchedDraft({
-        setup,
-        normalization: source.normalization,
-        ...(options.bookMapCapacity ? { capacity: options.bookMapCapacity } : {}),
-        cap: parsed.data.purpose
-          ? (options.storage?.liveStudyBudget.analysisAllowance(
-              source.study.ownerId,
-              source.normalization.editionHash,
-            ) ?? 0)
-          : 64,
-        used: 0,
-      })
-      if (preparation.kind === "ready") setup = preparation.setup
-    }
+    const preparation = await proposeNormalBatchedDraft({
+      setup,
+      normalization: source.normalization,
+      ...(options.bookMapCapacity ? { capacity: options.bookMapCapacity } : {}),
+      cap: parsed.data.purpose
+        ? (options.storage?.liveStudyBudget.analysisAllowance(
+            source.study.ownerId,
+            source.normalization.editionHash,
+          ) ?? 0)
+        : 64,
+      used: 0,
+    })
+    if (preparation.kind === "ready") setup = preparation.setup
     sources.appendSetup({
       record: setup,
       parentRevisionId: sources.getLatestSetup(source.study.id)?.id ?? null,
     })
     return json
       ? context.json({ setupId: setup.id }, 201)
-      : context.redirect(`/sources/${revision}/setup/${setup.id}?lang=${locale}`, 303)
+      : context.redirect(
+          `/sources/${revision}/setup/${setup.id}?lang=${locale}${source.studyQuery ? `&${source.studyQuery}` : ""}`,
+          303,
+        )
   }
   app.post("/sources/:revision/setup", createDraft)
   app.post("/api/study-setup/:revision", createDraft)

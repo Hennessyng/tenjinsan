@@ -1,14 +1,8 @@
-import { spawnSync } from "node:child_process"
 import { rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import type { Browser, BrowserContext } from "@playwright/test"
 import { z } from "zod"
-import {
-  LocalLauncher,
-  makeLocalFixture,
-  removeLocalFixture,
-  workspaceRoot,
-} from "./local-fixture.ts"
+import { LocalLauncher, makeLocalFixture, removeLocalFixture } from "./local-fixture.ts"
 import type { RunningMatrix } from "./matrix-deployments.ts"
 import type { MatrixFault } from "./matrix-driver.ts"
 import { restoreLocalMatrix } from "./matrix-restore-local.ts"
@@ -18,15 +12,6 @@ import { startProductionWire } from "./production-wire.ts"
 
 export async function startLocalMatrix(browser: Browser): Promise<RunningMatrix> {
   const fixture = await makeLocalFixture(false)
-  const provisioned = spawnSync(
-    "expect",
-    ["tests/deployment/owner-tty-fixture.exp", "bun", "run", "owner"],
-    { cwd: workspaceRoot, env: fixture.environment, encoding: "utf8", timeout: 90_000 },
-  )
-  if (provisioned.status !== 0) {
-    await removeLocalFixture(fixture)
-    throw new TypeError(`Source owner TTY provision failed (${provisioned.status})`)
-  }
   const wire = await startProductionWire()
   const environment: NodeJS.ProcessEnv = {
     ...fixture.environment,

@@ -86,22 +86,17 @@ both modes without `STUDIO_SYNTHETIC_TEST_MODE`. Run it with
 
 ## Boundaries and operations
 
-TEN-21 adds managed local ChatGPT/Grok sign-in and tool-reported model discovery through official Codex/Grok Build,
-destination-bound consent contracts and fail-closed API/worker guards. Local ChatGPT/Grok
-use provider-managed account billing, which may consume existing credits or automatic
-reload; Tenjinsan never buys credits or falls back to API keys. Claude remains unverified.
-Local Send now uses the official tools with supported restrictive settings and
-destination-bound consent. Budgets count Tenjinsan-issued attempts, not every internal
-tool request; no full-isolation or hard cost/generation guarantee is made. See
-[local subscription execution](docs/LOCAL-SUBSCRIPTIONS.md). Live provider studies remain unverified;
-no live completed study is established. Hosted
-deployments retain explicitly configured OpenRouter, and existing explicitly
-selected legacy routes are unchanged. See the provider guide below. TEN-21 and
-TEN-1's separate two-book F4 verification remain incomplete.
+New inference requires a reviewed **local managed ChatGPT** connection and an offered
+model. [Ordinary book summaries](docs/APP-SUMMARIES.md) use `app-summary-1`: one
+application attempt with request, response and waiting limits. Reading a saved summary
+does not require the connection. Strict study setup uses `whole-book-2` and also
+requires verified capacity for that exact route. Without it, Send refuses before a
+grant or job is created. Neither an API key, another subscription, nor historical
+native-release evidence substitutes for those checks. Hosted installations do not
+fall back to an API provider. Existing records remain readable.
 
-- [Consent, providers and costs](docs/CONSENT-PROVIDERS.md): OpenRouter/Anthropic
-  server keys and official Codex subscription sign-in. Models are rechecked at Send;
-  missing access disables transmission. Historical direct OpenAI work is inert.
+- [Consent, providers and costs](docs/CONSENT-PROVIDERS.md): exact source, account and
+  model approval. Application budgets are not provider-side token or spending caps.
 - [Privacy and access](docs/PRIVACY-SECURITY.md): what remains local, what a grant
   sends externally, what a downloaded artifact contains, and deletion limits.
 - [Backup, restore and deletion](docs/BACKUP-RESTORE.md): coordinated maintenance
@@ -121,9 +116,7 @@ rendering without the synthetic flag. A local loopback protocol fixture verifies
 that path, not live OpenAI/Anthropic success, private-book teaching quality or
 public TLS. React/Vite owns the authenticated authoring flow, including `/jobs`.
 Hono serves the built app and authenticated JSON APIs, not authoring pages.
-Anthropic uses the backend Vercel AI SDK, OpenRouter its authenticated API, and
-Codex the official OAuth/App Server. Ordinary local and Compose
-journeys were verified with synthetic loopback wire JSON replies, not live model
-semantics, paid calls or private-book quality. Real-book two-angle source studies
+Historical adapter fixtures and synthetic deployment journeys are not evidence of
+current dispatch permission, live model semantics or private-book quality. Real-book two-angle source studies
 remain BLOCKED without private permission, two books/lenses and live source checks;
 F4 is `[~]`. No live Codex/OpenRouter or two-book success is claimed.

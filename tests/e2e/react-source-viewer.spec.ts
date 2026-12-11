@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { sourceViewerFixture } from "@reading-studio/server/source-viewer-fixture"
+import { anonymousLocal, proxyAnonymousApi } from "./anonymous-local.ts"
 
 test.describe("React source reader", () => {
   let fixture: Awaited<ReturnType<typeof sourceViewerFixture>>
@@ -11,25 +12,13 @@ test.describe("React source reader", () => {
     await fixture.close()
   })
   test.beforeEach(async ({ page }) => {
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await expect(page.locator('[data-authenticated="true"]')).toBeVisible()
-    await page.route(
-      /\/api\/(source-(?:library|reader\/.*)|library-(context|selection)$)/,
-      async (route) => {
-        const url = new URL(route.request().url())
-        await route.fulfill({
-          response: await route.fetch({ url: `${fixture.origin}${url.pathname}${url.search}` }),
-        })
-      },
-    )
+    await anonymousLocal(page, fixture)
+    await proxyAnonymousApi(page, fixture)
   })
 
   for (const width of [375, 768, 1280]) {
     test(`reads owned citations and queued imports at ${width}px`, async ({ page }, testInfo) => {
-      // Given: an authenticated owner and a saved source with a citation.
+      // Given: the anonymous local owner and a saved source citation.
       await page.setViewportSize({ width, height: 900 })
       // When: the React library and reader are opened.
       await page.goto("http://127.0.0.1:4173/sources")
@@ -54,7 +43,7 @@ test.describe("React source reader", () => {
   test("rejects unowned and cross-revision citations without rendering source markup", async ({
     page,
   }) => {
-    // Given: a signed-in owner without access to the requested edition.
+    // Given: a local owner without a study for the requested edition.
     // When: a foreign revision is requested.
     await page.goto(`http://127.0.0.1:4173/sources/foreign-revision?citation=${fixture.citation}`)
     // Then: no source text is disclosed.
@@ -69,13 +58,19 @@ test.describe("React source reader", () => {
     )
   })
 
-  test("does not disclose source text to an anonymous visitor", async ({ page }) => {
+  test("allows sessionless local reading but does not disclose a foreign source", async ({
+    page,
+  }) => {
     // Given: no owner session.
     await page.context().clearCookies()
     // When: the source is opened directly.
     await page.goto("http://127.0.0.1:4173/sources/revision-fixture")
-    // Then: no source passage is rendered.
+    // Then: owned text remains local, while a foreign revision is denied.
+    await expect(page.getByText("Attention begins with a question.")).toBeVisible()
+    await page.goto("http://127.0.0.1:4173/sources/foreign-revision")
     await expect(page.getByText("Attention begins with a question.")).toHaveCount(0)
-    await expect(page.getByRole("alert")).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: "Missing reference", exact: true }),
+    ).toBeVisible()
   })
 })

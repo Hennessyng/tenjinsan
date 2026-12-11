@@ -11,7 +11,7 @@ import {
 } from "@reading-studio/contracts"
 import type { Storage } from "@reading-studio/storage"
 import { ProviderError, validateModel } from "./catalog.ts"
-import { requireManagedChatGPT } from "./inference-policy.ts"
+import { requireAuthorizedInference, requireManagedChatGPT } from "./inference-policy.ts"
 import type { VerifiedRouteCapacity } from "./request-capacity.ts"
 
 export type ProviderAuthority = {
@@ -33,7 +33,7 @@ export function authorizeSource(authority: ProviderAuthority, job: Job) {
 }
 export function authorizeSetupSource(authority: ProviderAuthority, job: Job) {
   authority.storage.liveStudyGuard.assertActive(job.setupRevisionId)
-  if (job.provider === "openai") throw new ProviderError("unauthorized")
+  requireManagedChatGPT(job.provider)
   const sources = authority.storage.sources
   const setup = sources.getSetup(job.setupRevisionId)
   const grant = sources.getGrant(job.grant.id)
@@ -50,8 +50,7 @@ export function authorizeSetupSource(authority: ProviderAuthority, job: Job) {
   )
     throw new ProviderError("unauthorized")
   const approved = authorization.data.setup
-  if (approved.analysis.analysisPromptVersion === "whole-book-2")
-    requireManagedChatGPT(job.provider)
+  const capacity = requireAuthorizedInference(approved, authority)
   if (isSubscriptionProvider(job.provider)) {
     const destination = approved.analysis.destination
     if (
@@ -95,7 +94,7 @@ export function authorizeSetupSource(authority: ProviderAuthority, job: Job) {
   if (!linked.success) throw new ProviderError("unauthorized")
   validateModel(job.provider, job.model, approved.analysis.settings)
   const blocks = reviewedSourceBlocks(approved, linked.data.normalization)
-  return { setup: approved, blocks, normalization: linked.data.normalization }
+  return { setup: approved, blocks, normalization: linked.data.normalization, capacity }
 }
 
 export function reviewedSourceBlocks(

@@ -42,6 +42,7 @@ const envKeys = new Set([
   ...[
     "apps/worker/scripts/providers-live-smoke.ts",
     "apps/worker/src/index.ts",
+    "packages/storage/src/subscription-tool-launch.ts",
     "tests/exports/pdf.spec.ts",
   ].flatMap((file) =>
     [
@@ -103,7 +104,7 @@ describe("owner documentation contract", () => {
     expect(assets).toContain("return studioResponse(context, assets)")
     expect(interview).toMatch(/fixture.*utilit/is)
     expect(interview).toMatch(/normal.*(?:worker|pipeline)/is)
-    expect(renderer).toContain("exportHtml(snapshot.publication, resolveAsset)")
+    expect(renderer).toContain("exportHtml(snapshot.publication, resolveAsset, claimed.exportUi)")
     expect(design).toMatch(/React.*authoring/is)
     expect(publication).toMatch(/offline.*(?:HTML|projection)/is)
   })
@@ -114,7 +115,7 @@ describe("owner documentation contract", () => {
     const deployGuide = readFileSync(resolve(root, "deploy/README.md"), "utf8")
     const adapter = readFileSync(resolve(root, "packages/providers/src/adapter.ts"), "utf8")
     const jobs = readFileSync(resolve(root, "apps/server/src/jobs.ts"), "utf8")
-    const worker = readFileSync(resolve(root, "apps/worker/src/production-runtime.ts"), "utf8")
+    const worker = readFileSync(resolve(root, "apps/worker/src/production-handoffs.ts"), "utf8")
     expect(adapter).toContain("MAX_PROVIDER_REQUEST_BYTES = 32_000")
     expect(providerGuide).toMatch(/32,000.*UTF-8/s)
     expect(generationGuide).toMatch(/64.*setup/s)
@@ -208,7 +209,7 @@ describe("owner documentation contract", () => {
     expect(image).toMatch(/apt-get install[^\n]*age/)
   })
 
-  it("keeps the standard Compose runtime synthetic-free while forwarding both provider keys", () => {
+  it("keeps the standard Compose runtime synthetic-free and does not forward retired direct OpenAI credentials", () => {
     // Given only the standard production Compose definition.
     const output = execFileSync(
       "docker",
@@ -221,6 +222,7 @@ describe("owner documentation contract", () => {
           CANONICAL_ORIGIN: "https://localhost",
           AUTH_SECRET: "synthetic-free-compose-contract-secret",
           OPENAI_API_KEY: "wire-openai-contract-only",
+          OPENROUTER_API_KEY: "wire-openrouter-contract-only",
           ANTHROPIC_API_KEY: "wire-anthropic-contract-only",
           STUDIO_SYNTHETIC_TEST_MODE: "enabled",
         },
@@ -237,7 +239,8 @@ describe("owner documentation contract", () => {
       const environment = config.services[role]?.environment
       expect(environment).toBeDefined()
       expect(environment).not.toHaveProperty("STUDIO_SYNTHETIC_TEST_MODE")
-      expect(environment).toHaveProperty("OPENAI_API_KEY", "wire-openai-contract-only")
+      expect(environment).not.toHaveProperty("OPENAI_API_KEY")
+      expect(environment).toHaveProperty("OPENROUTER_API_KEY", "wire-openrouter-contract-only")
       expect(environment).toHaveProperty("ANTHROPIC_API_KEY", "wire-anthropic-contract-only")
     }
   })

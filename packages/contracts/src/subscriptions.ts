@@ -1,7 +1,25 @@
 import { z } from "zod"
 import { InstallationId, Text } from "./primitives.ts"
-
 export const LOCAL_CHATGPT_INFERENCE_POLICY = "local-chatgpt-exclusive-1"
+export const SubscriptionModelAccess = z
+  .discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("listed-unverified") }),
+    z.strictObject({ kind: z.literal("observed-inference"), requestId: Text }),
+    z.strictObject({
+      kind: z.literal("execution-unavailable"),
+      requestId: Text,
+      reason: z.enum([
+        "rate-limited",
+        "rejected",
+        "unavailable",
+        "refused",
+        "truncated",
+        "protocol-error",
+      ]),
+    }),
+  ])
+  .readonly()
+export type SubscriptionModelAccess = z.infer<typeof SubscriptionModelAccess>
 
 export const SubscriptionProvider = z.enum([
   "chatgpt-subscription",
@@ -79,6 +97,7 @@ export const SubscriptionSnapshot = z
               "connected",
               "expired",
               "error",
+              "legacy-read-only",
             ]),
             connectionRevision: z.number().int().nonnegative(),
             canConnect: z.boolean(),
@@ -96,7 +115,17 @@ export const SubscriptionSnapshot = z
               .nullable()
               .optional(),
             catalog: z.enum(["not-checked", "checked", "failed"]),
-            models: z.array(z.strictObject({ model: Text, label: Text }).readonly()).readonly(),
+            models: z
+              .array(
+                z
+                  .strictObject({
+                    model: Text,
+                    label: Text,
+                    access: SubscriptionModelAccess.optional(),
+                  })
+                  .readonly(),
+              )
+              .readonly(),
             account: z
               .strictObject({
                 email: z.string().nullable(),
@@ -118,6 +147,7 @@ export const SubscriptionSnapshot = z
                   "call-budget-unverified",
                   "identity-unavailable",
                   "custom-configuration",
+                  "route-policy",
                 ]),
               )
               .readonly(),

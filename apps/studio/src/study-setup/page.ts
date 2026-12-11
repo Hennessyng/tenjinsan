@@ -6,16 +6,15 @@ import {
   preparationReasonKey,
 } from "@reading-studio/contracts/setup-progress"
 import { wholeBookScope } from "@reading-studio/contracts/source-scope"
-import {
-  LOCAL_CHATGPT_INFERENCE_POLICY,
-  LocalSubscriptionProvider,
-} from "@reading-studio/contracts/subscriptions"
+import { LOCAL_CHATGPT_INFERENCE_POLICY } from "@reading-studio/contracts/subscriptions"
 import { html } from "hono/html"
 import { sourcePage } from "../source-viewer/page.ts"
 import { batchedMarkup } from "./batched-markup.ts"
 import { sendBlockedKey } from "./send-blocked.ts"
 
 export function setupChoices(input: {
+  readonly deployment?: "local" | "hosted"
+  readonly studyQuery?: string
   readonly normalization: NormalizationRevision
   readonly locale?: UiLocale
   readonly choices: readonly {
@@ -25,6 +24,10 @@ export function setupChoices(input: {
   }[]
 }) {
   const { normalization, choices } = input
+  const eligible =
+    input.deployment === "local"
+      ? choices.filter((choice) => choice.provider === "chatgpt-subscription")
+      : []
   const locale = input.locale ?? "en"
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(locale, key, params)
@@ -33,51 +36,43 @@ export function setupChoices(input: {
     t("setup.title"),
     html`
      <section class="setup"><p class="eyebrow">${t("setup.eyebrow")}</p><h1>${t("setup.title")}</h1>
-     <p>${t("setup.intro")}</p>
+     <p>${t("setup.exclusive.intro")}</p>
      <p><a href="/sources/${normalization.id}?lang=${locale}">${t("setup.sourcePreview")}</a></p>
-     <form method="post" action="/sources/${normalization.id}/setup?lang=${locale}">
-       <label for="provider">${t("revision.provider.label")}</label><select id="provider" name="provider">${choices.map((choice) => html`<option value="${choice.provider}">${choice.label}</option>`)}</select>
+     <form method="post" action="/sources/${normalization.id}/setup?lang=${locale}${input.studyQuery ? `&${input.studyQuery}` : ""}">
+       <input type="hidden" name="provider" value="chatgpt-subscription"/><label for="provider">${t("revision.provider.label")}</label><select id="provider" name="model">${eligible.map((choice) => html`<option value="${choice.model}">${choice.label}</option>`)}</select>
        <section aria-labelledby="coverage-heading"><h2 id="coverage-heading">${t("setup.review.selected")}</h2>
          ${extracted ? html`<p>${t("setup.coverage.whole")}</p><ul data-included>${normalization.resources.map((resource) => (resource.status === "included" ? html`<li>${t("revision.blocks", { path: resource.path, count: resource.blocks.length })}</li>` : html``))}</ul>` : html`<p role="status">${t("setup.coverage.empty")}</p>`}
          ${normalization.resources.some((resource) => resource.status === "excluded") ? html`<p>${t("setup.coverage.omitted")}</p><ul data-omitted>${normalization.resources.map((resource) => (resource.status === "excluded" ? html`<li>${t("setup.resourceUnavailable", { path: resource.path, reason: resource.reason })}</li>` : html``))}</ul>` : html``}
-       </section><p>${t("setup.apiNote")}</p>
-       <button type="submit" ${extracted ? html`` : html`disabled`}>${t("setup.review")}</button>
+       </section><p>${t("subscription.access.listed")}</p><p>${t("setup.exclusive.history")}</p>
+       <button type="submit" ${extracted && eligible.length > 0 ? html`` : html`disabled`}>${t("setup.review")}</button>
     </form></section>`,
     locale,
   )
 }
 
 export function setupReview(input: {
+  readonly deployment?: "local" | "hosted"
+  readonly studyQuery?: string
   readonly setup: StudySetupRevision
   readonly normalization: NormalizationRevision
   readonly available: boolean
-  readonly deployment?: "local" | "hosted"
-  readonly preparation?: PreparationReview
-  readonly reviewUrl?: string
-  readonly studyQuery?: string
   readonly locale?: UiLocale
+  readonly preparation?: PreparationReview | undefined
+  readonly reviewUrl?: string
 }) {
   const { setup, available } = input
-  const versioned = input.preparation !== undefined || setup.analysis.processing !== undefined
   const blockedKey = sendBlockedKey({
     current:
-      !versioned ||
-      (input.deployment === "local" &&
-        setup.analysis.provider === "chatgpt-subscription" &&
-        setup.analysis.processing?.inferencePolicyVersion === LOCAL_CHATGPT_INFERENCE_POLICY),
+      input.deployment === "local" &&
+      setup.analysis.provider === "chatgpt-subscription" &&
+      setup.analysis.processing?.inferencePolicyVersion === LOCAL_CHATGPT_INFERENCE_POLICY,
     available,
     preparation: input.preparation,
   })
-  const effectiveBlockedKey = versioned
-    ? blockedKey
-    : available
-      ? null
-      : "setup.review.providerUnavailable"
   const current =
-    !versioned ||
-    (input.deployment === "local" &&
-      setup.analysis.provider === "chatgpt-subscription" &&
-      setup.analysis.processing?.inferencePolicyVersion === LOCAL_CHATGPT_INFERENCE_POLICY)
+    input.deployment === "local" &&
+    setup.analysis.provider === "chatgpt-subscription" &&
+    setup.analysis.processing?.inferencePolicyVersion === LOCAL_CHATGPT_INFERENCE_POLICY
   const locale = input.locale ?? "en"
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(locale, key, params)
@@ -96,20 +91,21 @@ export function setupReview(input: {
        <h2>${t("setup.review.selected")}</h2><ul data-selected>${setup.analysis.scope.selected.map((resource) => html`<li>${t("revision.blocks", { path: resource.resourcePath, count: resource.blockIds.length })}</li>`)}</ul>
        ${input.preparation?.state === "blocked" ? html`<h3>${t("setup.refusal.unsent")}</h3><ul>${input.preparation.unsentRanges.map((range) => html`<li>${range.resourcePath} · ${range.blockId} · UTF-16 [${range.start}, ${range.end})</li>`)}</ul>` : html``}
      <h2>${t("setup.review.excluded")}</h2><ul data-excluded>${input.normalization.resources.filter((resource) => !setup.analysis.scope.selected.some((selection) => selection.resourcePath === resource.path)).map((resource) => html`<li>${resource.path}${resource.status === "excluded" ? ` · ${t("setup.review.unavailable", { reason: resource.reason })}` : ""}</li>`)}</ul>
-        ${LocalSubscriptionProvider.safeParse(setup.analysis.provider).success ? html`<section aria-label="${t("subscription.executionTitle")}"><h3>${t("subscription.executionTitle")}</h3><p>${t("subscription.requestScope")}</p><p>${t("subscription.executionLimits")}</p><p>${t("subscription.executionTrust")}</p><p>${t("subscription.identityBinding")}</p></section>` : html`<p>${t("setup.review.limits")}</p>`}
+       ${setup.analysis.provider === "chatgpt-subscription" ? html`<section aria-label="${t("subscription.executionTitle")}"><h3>${t("subscription.executionTitle")}</h3><p>${t("subscription.requestScope")}</p><p>${t("subscription.executionLimits")}</p><p>${t("subscription.executionTrust")}</p><p>${t("subscription.identityBinding")}</p></section>` : html`<p>${t("setup.exclusive.history")}</p>`}
         ${batchedMarkup(input.preparation?.batchedMaximum, locale, Boolean(input.preparation?.purpose))}
       <p>${t("setup.review.timeouts")}</p>
-      ${available && current ? html`<p ${!effectiveBlockedKey ? html`id="setup-send-reason"` : html``}>${t("setup.review.available")}</p>` : html`<p role="status">${t("setup.review.providerUnavailable")}</p>`}
+      ${available && current ? html`<p>${t("setup.review.available")}</p>` : html`<p role="status">${t("setup.review.providerUnavailable")}</p>`}
      <form method="post" action="/sources/${setup.analysis.normalizationRevisionId}/setup/${setup.id}?lang=${locale}${input.studyQuery ? `&${input.studyQuery}` : ""}"><div class="setup-actions">
-          ${effectiveBlockedKey ? html`<p id="setup-send-reason" role="status">${t(effectiveBlockedKey)}</p>` : html``}
-          <button name="decision" value="send" aria-describedby="setup-send-reason" ${effectiveBlockedKey ? html`disabled` : html``}>${t("setup.send")}</button>
-        <button name="decision" value="revise">${t("brief.revise")}</button><button name="decision" value="cancel">${t("setup.cancel")}</button>
+          ${blockedKey ? html`<p id="setup-send-reason" role="status">${t(blockedKey)}</p>` : html``}
+          <button name="decision" value="send" ${blockedKey ? html`aria-describedby="setup-send-reason"` : html``} ${!blockedKey ? html`` : html`disabled`}>${t("setup.send")}</button>
+        <button name="decision" value="revise" ${current ? html`` : html`disabled`}>${t("brief.revise")}</button><button name="decision" value="cancel" ${current ? html`` : html`disabled`}>${t("setup.cancel")}</button>
      </div></form><p><small>${t("setup.revision", { id: setup.id })}</small></p></section>`,
     locale,
   )
 }
 
 export function setupResult(input: {
+  readonly studyQuery?: string
   readonly title: string
   readonly message: string
   readonly revision: string
@@ -120,7 +116,7 @@ export function setupResult(input: {
   const locale = input.locale ?? "en"
   return sourcePage(
     input.title,
-    html`<section class="setup"><h1>${input.title}</h1><p>${input.message}</p>${input.grantId ? html`<p data-grant="${input.grantId}">${translate(locale, "setup.consentSaved")}</p><p><a href="${input.progressUrl ?? `/jobs?lang=${locale}`}">${translate(locale, "setup.viewProgress")}</a></p>` : html``}<p><a href="/sources/${input.revision}/setup?lang=${locale}">${translate(locale, "setup.back")}</a></p></section>`,
+    html`<section class="setup"><h1>${input.title}</h1><p>${input.message}</p>${input.grantId ? html`<p data-grant="${input.grantId}">${translate(locale, "setup.consentSaved")}</p><p><a href="${input.progressUrl ?? `/jobs?lang=${locale}`}">${translate(locale, "setup.viewProgress")}</a></p>` : html``}<p><a href="/sources/${input.revision}/setup?lang=${locale}${input.studyQuery ? `&${input.studyQuery}` : ""}">${translate(locale, "setup.back")}</a></p></section>`,
     locale,
   )
 }

@@ -1,20 +1,16 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { SubscriptionProvider } from "@reading-studio/contracts"
 import { ProviderAdapter, ProviderRunner } from "@reading-studio/providers"
-import { openStorage, type Storage } from "@reading-studio/storage"
-import { completeGraphFixtures } from "@reading-studio/storage/test-support"
 import { afterEach, expect, it, vi } from "vitest"
 import { z } from "zod"
+import { appendLegacySubscription } from "./legacy-subscription-job.ts"
+import { type ManagedWorkflow, managedWorkflowFixture } from "./managed-workflow-fixture.ts"
 
-const resources: { directory: string; storage: Storage }[] = []
+const resources: ManagedWorkflow[] = []
 afterEach(async () => {
+  for (const flow of resources.splice(0)) await flow.close()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  for (const resource of resources.splice(0)) {
-    resource.storage.close()
-    await rm(resource.directory, { recursive: true, force: true })
-  }
+  vi.unstubAllEnvs()
 })
 
 it.each(SubscriptionProvider.options)(
@@ -47,54 +43,19 @@ it.each(SubscriptionProvider.options)(
 )
 
 it.each(SubscriptionProvider.options)(
-  "pauses %s before reservation even with an injected worker adapter",
+  "requires re-review of legacy %s before reservation even with an injected worker adapter",
   async (provider) => {
     // Given
-    const directory = await mkdtemp(join(tmpdir(), "ten21-worker-"))
-    const storage = openStorage({
-      databasePath: join(directory, "studio.sqlite"),
-      privateDataRoot: join(directory, "private"),
-    })
-    resources.push({ directory, storage })
-    const fixture = completeGraphFixtures()
-    storage.sources.createOwner("owner-1")
-    storage.sources.createInstallation({ id: "installation-1", ownerId: "owner-1" })
-    storage.sources.appendEdition(fixture.edition)
-    storage.sources.createStudy({ id: "study-1", ownerId: "owner-1", editionId: "edition-1" })
-    storage.sources.appendNormalization({ record: fixture.normalization, parentRevisionId: null })
-    const destination = {
-      provider,
-      accountId: "fixture-account",
-      workspaceId: null,
-      installationId: "installation-1",
-      connectionRevision: 0,
-      billingRoute: "subscription-allowance",
-    }
-    storage.sources.appendSetup({
-      record: { ...fixture.setup, analysis: { ...fixture.setup.analysis, provider, destination } },
-      parentRevisionId: null,
-    })
-    const grant = storage.sources.appendGrant({ ...fixture.grant, destination })
-    const inputRevisionId = storage.workflow.ensureAnalysisInput(fixture.setup.id)
-    storage.execution.appendRun({
-      ...fixture.run,
-      inputRevisionId,
-      state: "running",
-      reservedCalls: 0,
-    })
-    storage.execution.appendJob({
-      ...fixture.job,
-      provider,
-      grant,
-      inputRevisionId,
-      state: "queued",
-      stage: "analysis",
-    })
-    const now = "2026-10-19T00:00:00Z"
+    const flow = await managedWorkflowFixture()
+    resources.push(flow)
+    const { storage } = flow
+    const legacy = appendLegacySubscription(flow, provider)
+    flow.session.refresh.mockClear()
+    const now = new Date().toISOString()
     const job = storage.execution.claimNextJob({
       token: "lease",
       now,
-      expiresAt: "2026-10-19T00:10:00Z",
+      expiresAt: new Date(Date.now() + 120000).toISOString(),
     })
     if (job?.state !== "running") throw new TypeError("Expected running fixture")
     const dispatch = vi.fn(async () => ({
@@ -104,9 +65,7 @@ it.each(SubscriptionProvider.options)(
     }))
     const measure = vi.fn(async () => 100)
     const runner = new ProviderRunner({
-      storage,
-      installationId: "installation-1",
-      ownerId: "owner-1",
+      ...flow.authority(),
       clock: () => new Date(now),
       adapters: { [provider]: { dispatch, measure } },
     })
@@ -116,10 +75,19 @@ it.each(SubscriptionProvider.options)(
       instruction: "synthetic",
     })
     // Then
-    expect(result).toMatchObject({ state: "paused", reason: "owner" })
-    expect(storage.execution.providerPause(job.id)?.code).toBe("subscription-unverified")
+    expect(result).toMatchObject({
+      state: "failed",
+      error: { code: "route-re-review-required", retryable: false },
+    })
+    expect(storage.execution.providerPause(job.id)).toBeNull()
+    expect(storage.sources.getSetup(legacy.setup.id)).toEqual(legacy.setup)
+    expect(storage.sources.getGrant(legacy.grant.id)).toEqual(legacy.grant)
     expect(storage.execution.listAttempts(job.runId)).toHaveLength(0)
     expect(dispatch).not.toHaveBeenCalled()
     expect(measure).not.toHaveBeenCalled()
+    expect(flow.session.refresh).not.toHaveBeenCalled()
+    expect(flow.session.session).not.toHaveBeenCalled()
+    expect(flow.network).not.toHaveBeenCalled()
+    expect(await flow.requests()).toHaveLength(0)
   },
 )

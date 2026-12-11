@@ -1,11 +1,9 @@
-import {
-  LOCAL_CHATGPT_INFERENCE_POLICY,
-  LocalSubscriptionProvider,
-} from "@reading-studio/contracts/subscriptions"
+import { LOCAL_CHATGPT_INFERENCE_POLICY } from "@reading-studio/contracts/subscriptions"
 import type { ReactElement } from "react"
 import type { z } from "zod"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
 import type { SetupReview as ReviewSchema } from "./client.ts"
+import { ModelAccessNotice } from "./ModelAccessNotice.tsx"
 import { PreparationPlan } from "./PreparationPlan.tsx"
 import { sendBlockedKey } from "./send-blocked.ts"
 import { ToolManagedNotice } from "./ToolManagedNotice.tsx"
@@ -25,17 +23,11 @@ export function SetupReview({
   const { setup, normalization, available } = value
   const observed = setup.analysis.destination?.observedAccount
   const evaluation = Boolean(value.preparation?.purpose)
-  const versioned = value.preparation !== undefined || setup.analysis.processing !== undefined
   const current =
-    !versioned ||
-    (setup.analysis.provider === "chatgpt-subscription" &&
-      setup.analysis.processing?.inferencePolicyVersion === LOCAL_CHATGPT_INFERENCE_POLICY &&
-      value.deployment === "local")
-  const blockedKey = versioned
-    ? sendBlockedKey({ current, available, preparation: value.preparation })
-    : available
-      ? null
-      : "setup.review.providerUnavailable"
+    setup.analysis.provider === "chatgpt-subscription" &&
+    setup.analysis.processing?.inferencePolicyVersion === LOCAL_CHATGPT_INFERENCE_POLICY &&
+    value.deployment === "local"
+  const blockedKey = sendBlockedKey({ current, available, preparation: value.preparation })
   const sendReason = busy ? t("setup.sendingNote") : blockedKey ? t(blockedKey) : null
   return (
     <section className="setup" aria-busy={busy}>
@@ -45,6 +37,14 @@ export function SetupReview({
       <h2>
         {setup.analysis.provider} / {setup.analysis.model}
       </h2>
+      {!current && (
+        <p role="status">
+          {t("setup.exclusive.history")}{" "}
+          <a href={value.reviewUrl ?? `/sources/${setup.analysis.normalizationRevisionId}/setup`}>
+            {t("setup.exclusive.rereview")}
+          </a>
+        </p>
+      )}
       {observed && (
         <dl className="subscription-observations setup-connection-details">
           <dt>{t("subscription.observedAccount")}</dt>
@@ -84,8 +84,11 @@ export function SetupReview({
         ))}
       </ul>
       <p>{t("setup.review.original")}</p>
-      <p>{t("setup.review.windows")}</p>
-      {value.preparation && <PreparationPlan value={value.preparation} />}
+      {value.preparation ? (
+        <PreparationPlan value={value.preparation} />
+      ) : (
+        <p>{t("setup.review.windows")}</p>
+      )}
       <h2>{t("setup.review.selected")}</h2>
       <ul data-selected>
         {setup.analysis.scope.selected.map((resource) => (
@@ -112,14 +115,14 @@ export function SetupReview({
             </li>
           ))}
       </ul>
-      {LocalSubscriptionProvider.safeParse(setup.analysis.provider).success ? (
+      {setup.analysis.provider === "chatgpt-subscription" ? (
         <ToolManagedNotice />
       ) : (
         <p>{t("setup.review.limits")}</p>
       )}
       <p>{t("setup.review.timeouts")}</p>
-      {available ? (
-        <p>{t("setup.review.available")}</p>
+      {available && current ? (
+        <ModelAccessNotice access={value.access} />
       ) : (
         <p role="status">{t("setup.review.providerUnavailable")}</p>
       )}
@@ -140,14 +143,15 @@ export function SetupReview({
         {evaluation ? (
           <p>{t("setup.analysisOnlyImmutable")}</p>
         ) : (
-          <button type="button" disabled={busy} onClick={() => onDecision("revise")}>
+          <button type="button" disabled={busy || !current} onClick={() => onDecision("revise")}>
             {t("brief.revise")}
           </button>
         )}
-        <button type="button" disabled={busy} onClick={() => onDecision("cancel")}>
+        <button type="button" disabled={busy || !current} onClick={() => onDecision("cancel")}>
           {t("setup.cancel")}
         </button>
       </div>
+      {busy && <p role="status">{t("setup.sendingNote")}</p>}
       <p>
         <small>{t("setup.revision", { id: setup.id })}</small>
       </p>

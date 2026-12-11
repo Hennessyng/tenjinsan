@@ -17,13 +17,10 @@ import {
   transitionAttempt,
   transitionJob,
 } from "./execution-state.ts"
+import { cancelJob } from "./job-cancellation.ts"
 import { maintenanceActive } from "./maintenance.ts"
 import { parseInput } from "./records.ts"
 import { externalAttempts, jobs } from "./schema/index.ts"
-
-function cancelledJob(loaded: LoadedJob): JobRecord {
-  return transitionJob({ ...loaded.record, cancellationRequested: true }, { state: "cancelled" })
-}
 
 export class JobOperations {
   constructor(private readonly state: ExecutionStateStore) {}
@@ -223,46 +220,6 @@ export class JobOperations {
   }
 
   private cancel(loaded: LoadedJob): JobRecord {
-    const run = this.state.loadRun(loaded.record.runId)
-    const latestAttemptRow = this.state.context.db
-      .select()
-      .from(externalAttempts)
-      .where(eq(externalAttempts.runId, run.id))
-      .orderBy(desc(externalAttempts.reservation))
-      .get()
-    const job = cancelledJob(
-      latestAttemptRow?.state === "dispatching" || latestAttemptRow?.state === "outcome_unknown"
-        ? { ...loaded, record: { ...loaded.record, usage: { kind: "unknown" } } }
-        : loaded,
-    )
-    if (latestAttemptRow?.state === "dispatching") {
-      const attempt = this.state.loadAttempt(latestAttemptRow.id)
-      if (attempt.state !== "dispatching") {
-        throw new ExecutionTransitionError("attempt", attempt.id, "dispatching")
-      }
-      this.state.writeAttempt(
-        transitionAttempt(attempt, {
-          state: "outcome_unknown",
-          dispatchedAt: attempt.dispatchedAt,
-          usage: { kind: "unknown" },
-          resolution: "stop-approved",
-        }),
-      )
-    } else if (latestAttemptRow?.state === "outcome_unknown") {
-      const attempt = this.state.loadAttempt(latestAttemptRow.id)
-      if (attempt.state === "outcome_unknown" && attempt.resolution === "awaiting-owner") {
-        this.state.writeAttempt(
-          transitionAttempt(attempt, {
-            state: "outcome_unknown",
-            dispatchedAt: attempt.dispatchedAt,
-            usage: { kind: "unknown" },
-            resolution: "stop-approved",
-          }),
-        )
-      }
-    }
-    this.state.writeRun(parseInput(GenerationRun, { ...run, state: "cancelled" }, "run cancel"))
-    this.state.writeJob(job, loaded.fence)
-    return job
+    return cancelJob(this.state, loaded)
   }
 }

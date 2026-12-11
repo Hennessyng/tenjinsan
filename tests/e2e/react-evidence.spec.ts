@@ -1,23 +1,13 @@
 import { expect, test } from "@playwright/test"
 import { evidenceFixture } from "@reading-studio/server/evidence-fixture"
+import { anonymousLocal, proxyAnonymousApi } from "./anonymous-local.ts"
 
 test.describe("React evidence and privacy review", () => {
   let fixture: Awaited<ReturnType<typeof evidenceFixture>>
   test.beforeEach(async ({ page }) => {
     fixture = await evidenceFixture()
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.route(/\/api\/(evidence\/.*|library-(context|selection))$/, async (route) => {
-      const url = new URL(route.request().url())
-      await route.fulfill({
-        response: await route.fetch({
-          url: `${fixture.origin}${url.pathname}`,
-          headers: { ...route.request().headers(), origin: fixture.origin },
-        }),
-      })
-    })
+    await anonymousLocal(page, fixture)
+    await proxyAnonymousApi(page, fixture)
   })
   test.afterEach(async () => {
     await fixture.close()
@@ -28,7 +18,9 @@ test.describe("React evidence and privacy review", () => {
       // Given: a lesson projection with a private detail.
       await page.setViewportSize({ width, height: 900 })
       await page.goto(`http://127.0.0.1:4173${fixture.path}`)
-      await expect(page.getByRole("heading", { name: "Evidence and privacy /" })).toBeVisible()
+      await expect(
+        page.getByRole("heading", { name: "Evidence and privacy", exact: true }),
+      ).toBeVisible()
       await expect(page.getByRole("button", { name: "Confirm privacy review" })).toBeDisabled()
       // When: the owner corrects the identified projected value.
       await page.getByText("Inspect every projected value", { exact: false }).click()
@@ -42,7 +34,7 @@ test.describe("React evidence and privacy review", () => {
       await page.getByRole("button", { name: "Save correction" }).click()
       // Then: new review decisions are needed for the corrected revision.
       await expect(page.getByRole("button", { name: "Confirm privacy review" })).toBeEnabled()
-      for (const category of ["support", "qualification", "translation", "visual"])
+      for (const category of ["Support", "Qualifications", "Translation", "Visual assumptions"])
         await page
           .getByRole("button", { name: `Acknowledge ${category} uncertainty`, exact: true })
           .click()
@@ -60,7 +52,9 @@ test.describe("React evidence and privacy review", () => {
 
   test("rejects a forged privacy acknowledgement and a stale review", async ({ page }) => {
     await page.goto(`http://127.0.0.1:4173${fixture.path}`)
-    await expect(page.getByRole("heading", { name: "Evidence and privacy /" })).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: "Evidence and privacy", exact: true }),
+    ).toBeVisible()
     const id = fixture.storage.reviews.current(fixture.lesson.id)?.id
     if (!id) throw new TypeError("Missing current review")
     const endpoint = `${fixture.origin}/api${fixture.path}`

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { FixtureDatabase as Database } from "@reading-studio/storage/test-support"
+import Database from "better-sqlite3"
 import { afterEach, expect, it } from "vitest"
 import { analysisPurposeFixture } from "./analysis-purpose-fixture.ts"
 import { bookFixtureTurns } from "./book-map-route-fixture.ts"

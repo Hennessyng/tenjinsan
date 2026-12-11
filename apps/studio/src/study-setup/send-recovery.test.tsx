@@ -3,13 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest"
 import { LanguageProvider } from "../i18n/LanguageProvider.tsx"
 import { SetupRoutes } from "./SetupRoutes.tsx"
+import { syntheticCurrentAnalysis, syntheticPreparedLocalReview } from "./setup-ui-fixture.ts"
 
 const review = {
   setup: {
     id: "setup-fixture",
     analysis: {
-      provider: "anthropic",
-      model: "claude-sonnet-4-6",
+      ...syntheticCurrentAnalysis,
+      model: "synthetic-model",
       normalizationRevisionId: "revision-fixture",
       scope: { kind: "whole-document", selected: [{ resourcePath: "book.txt", blockIds: ["b"] }] },
     },
@@ -30,7 +31,7 @@ const review = {
       },
     ],
   },
-  available: true,
+  ...syntheticPreparedLocalReview,
 }
 const accepted = {
   decision: "send",
@@ -70,7 +71,11 @@ it("announces pending Send immediately and admits only one decision while it wai
   fireEvent.click(send)
   fireEvent.click(send)
   // Then
-  expect(screen.getByRole("status").textContent).toMatch(/saving.*consent/i)
+  expect(
+    screen
+      .getAllByRole("status")
+      .some((status) => /saving.*consent/i.test(status.textContent ?? "")),
+  ).toBe(true)
   expect(screen.getByRole("button", { name: /saving/i }).hasAttribute("disabled")).toBe(true)
   expect(request.mock.calls.filter((call) => call[1]?.method === "POST")).toHaveLength(1)
   finish(Response.json(accepted))

@@ -8,6 +8,10 @@
       "types": "./src/app-summary.ts",
       "node": "./src/app-summary.ts"
     },
+    "./full-book-test": {
+      "types": "./src/full-book-test.ts",
+      "node": "./src/full-book-test.ts"
+    },
     "./queue-questions": {
       "types": "./src/queue-questions.ts",
       "node": "./src/queue-questions.ts"
@@ -35,10 +39,6 @@
     "./questions": {
       "types": "./src/questions.ts",
       "node": "./src/questions.ts"
-    },
-    "./full-book-test": {
-      "types": "./src/full-book-test.ts",
-      "node": "./src/full-book-test.ts"
     }
   },
   "scripts": {

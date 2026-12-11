@@ -2,6 +2,7 @@ import type { LocalToolSession } from "@reading-studio/storage"
 import { z } from "zod"
 import type { StructuredRequest } from "./adapter.ts"
 import { ProviderError } from "./catalog.ts"
+import { requireManagedChatGPT } from "./inference-policy.ts"
 import { localToolInput } from "./local-tool-request.ts"
 import type { ProviderReceipt } from "./provider-receipt.ts"
 
@@ -10,6 +11,7 @@ export async function dispatchLocalGrok(
   request: StructuredRequest,
   authorize: () => void,
 ): Promise<ProviderReceipt> {
+  requireManagedChatGPT("grok-subscription")
   const { rpc } = session
   const started = z.object({ sessionId: z.string().min(1).max(256) }).parse(
     await rpc.request("session/new", {

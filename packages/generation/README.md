@@ -1,6 +1,6 @@
 # Whole-book preparation (TEN-26)
 
-Explicit evaluation drafts and managed drafts with a trusted capacity use `whole-book-2`, `batched-room-5` preprocessing and
+New normal drafts use `whole-book-2`, `batched-room-5` preprocessing and
 `batched-original-check-4` verification. Adjacent passages are packed within heading-aware
 groups; Unicode-safe parts keep per-block UTF-16 offsets. Extracted headings retain
 hierarchy across resource boundaries; unheaded groups are explicitly structural,

@@ -2,6 +2,12 @@ import { expect, type Page } from "@playwright/test"
 import { epubEntries, zipFixture } from "@reading-studio/ingestion/test-support"
 import { z } from "zod"
 import { type MatrixCase, recordCase } from "./matrix-evidence.ts"
+import {
+  type MatrixProvider,
+  matrixModel,
+  matrixSend,
+  matrixSetupId,
+} from "./matrix-inference-boundary.ts"
 import { runProviderFailureCase, until } from "./matrix-provider-failures.ts"
 import { runPublicationCases } from "./matrix-publication.ts"
 import { type RestoreReceipt, type RestoreTargets, runRestoreCase } from "./matrix-restore.ts"
@@ -17,6 +23,7 @@ export type MatrixFault =
 export type MatrixDeployment = {
   readonly origin: string
   readonly page: Page
+  readonly inferenceProvider?: "chatgpt-subscription"
   readonly snapshot: (setupId?: string) => Promise<z.infer<typeof MatrixSnapshot>>
   readonly fault: (fault: MatrixFault) => Promise<void>
   readonly renderFailure: (enabled: boolean) => Promise<void>
@@ -92,13 +99,12 @@ export async function runMatrix(deployment: MatrixDeployment): Promise<readonly 
       .normalizationRevisionId
   }
   let revision = await uploadSource("original")
-  const createSetup = async (provider: "openrouter" | "anthropic") => {
+  const createSetup = async (provider: MatrixProvider) => {
     const created = await post(`/api/study-setup/${revision}`, {
       provider,
-      model: provider === "openrouter" ? "gpt-4.1-mini" : "claude-sonnet-4-6",
+      model: matrixModel(provider),
     })
-    expect(created.status()).toBe(201)
-    const setupId = z.object({ setupId: z.string() }).parse(await created.json()).setupId
+    const setupId = await matrixSetupId(created)
     const owned = (await deployment.snapshot(setupId)).setup
     if (!owned) throw new TypeError("Missing created owned study setup")
     await page.goto(`${origin}/`)
@@ -114,12 +120,23 @@ export async function runMatrix(deployment: MatrixDeployment): Promise<readonly 
     ])
     const count = await deployment.wireCount()
     const granted = await post(`/api/study-setup/${revision}/${setupId}`, { decision: "send" })
-    expect(granted.status()).toBe(200)
+    await matrixSend(granted, setupId)
     expect(await deployment.wireCount()).toBeGreaterThanOrEqual(count)
     return setupId
   }
-  results.push(await runProviderFailureCase(deployment, createSetup, "malformed-output"))
-  results.push(await runProviderFailureCase(deployment, createSetup, "invalid-citation"))
+  for (const fault of ["malformed-output", "invalid-citation"] as const) {
+    const result = await runProviderFailureCase(deployment, createSetup, fault)
+    results.push(result)
+    if (result.job !== "blocked") {
+      await page.goto(`${origin}/jobs`)
+      await expect(page.getByText("malformed-output").first()).toBeVisible()
+    }
+  }
+  if (results.some((item) => item.job === "blocked")) {
+    results.push(await runAcceptedCrashCase(deployment, createSetup, post))
+    results.push(await runCancelledStaleCase(deployment, createSetup, post))
+    return results
+  }
 
   await deployment.fault("normal")
   const firstSetupId = await createSetup("openrouter")

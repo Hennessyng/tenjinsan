@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto"
 import { BookMapPipeline } from "@reading-studio/generation"
-import { LocalSubscriptionAdapter, ProviderRunner } from "@reading-studio/providers"
+import {
+  LocalSubscriptionAdapter,
+  ProviderRunner,
+  type VerifiedRouteCapacity,
+} from "@reading-studio/providers"
 import type { Storage } from "@reading-studio/storage"
 
-export function localSubscriptionFixtureWorker(storage: Storage) {
+export function localSubscriptionFixtureWorker(storage: Storage, capacity?: VerifiedRouteCapacity) {
   const tasks = new Set<Promise<void>>()
   const errors: string[] = []
   return {
@@ -19,6 +23,7 @@ export function localSubscriptionFixtureWorker(storage: Storage) {
         ownerId: input.ownerId,
         installationId: input.installationId,
         localSubscriptions: true,
+        ...(capacity ? { capacity } : {}),
       }
       const pipeline = new BookMapPipeline(authority)
       pipeline.prepare(input.setupId, input.grantId)
@@ -38,6 +43,7 @@ export function localSubscriptionFixtureWorker(storage: Storage) {
             adapters: { [job.provider]: new LocalSubscriptionAdapter(authority, job) },
           })
           await runner.execute(job, pipeline.stage(job))
+          pipeline.prepare(input.setupId, input.grantId)
         }
         pipeline.prepare(input.setupId, input.grantId)
       })()

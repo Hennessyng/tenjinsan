@@ -31,7 +31,10 @@ export function LibraryDesk({
   useLayoutEffect(() => {
     if (focused.current === focusKey) return
     focused.current = focusKey
-    if (pane.current) pane.current.scrollTop = 0
+    if (pane.current) {
+      pane.current.scrollTop = 0
+      if (pane.current.parentElement) pane.current.parentElement.scrollTop = 0
+    }
     title.current?.focus({ preventScroll: true })
   }, [focusKey])
   const previous = libraryRooms.find((item) => item.n === room.n - 1)

@@ -1,6 +1,8 @@
 import type { Digest, ExternalAttempt, GenerationRun, Job } from "@reading-studio/contracts"
-import { ProviderError, type ProviderRunner, type StructuredStage } from "@reading-studio/providers"
+import type { ProviderRunner, StructuredStage } from "@reading-studio/providers"
 import { MaintenancePausedError, type Storage } from "@reading-studio/storage"
+import { watchLiveStudy } from "./live-study-watch.ts"
+import { isStagePreparationRefusal } from "./stage-preparation-refusal.ts"
 
 export type ProviderDispatch = {
   readonly job: Extract<Job, { readonly state: "running" }>
@@ -61,10 +63,6 @@ export class WorkerRuntimeError extends Error {
   override readonly name = "WorkerRuntimeError"
 }
 
-function runningJob(job: Job | null): Extract<Job, { readonly state: "running" }> | null {
-  return job?.state === "running" ? job : null
-}
-
 export class WorkerRuntime {
   constructor(private readonly options: WorkerRuntimeOptions) {}
 
@@ -80,19 +78,18 @@ export class WorkerRuntime {
 
   private async runAdmitted(): Promise<WorkerRunResult> {
     const now = this.options.clock()
-    const claimed = runningJob(
-      this.options.storage.execution.claimNextJob({
-        token: this.options.tokenFactory(),
-        now: now.toISOString(),
-        expiresAt: new Date(now.getTime() + this.options.leaseDurationMs).toISOString(),
-      }),
-    )
-    if (claimed === null) return { kind: "idle" }
+    const claimed = this.options.storage.execution.claimNextJob({
+      token: this.options.tokenFactory(),
+      now: now.toISOString(),
+      expiresAt: new Date(now.getTime() + this.options.leaseDurationMs).toISOString(),
+    })
+    if (claimed?.state !== "running") return { kind: "idle" }
     if (this.options.storage.maintenance.active()) {
       this.options.storage.execution.releaseForMaintenance(this.lease(claimed))
       return { kind: "idle" }
     }
     let heartbeatError: unknown
+    const watch = watchLiveStudy(this.options.storage, this.options.signal)
     const heartbeat = setInterval(
       () => {
         try {
@@ -111,15 +108,13 @@ export class WorkerRuntime {
     heartbeat.unref()
     try {
       const stage = await this.options.resolveStage(claimed)
+      watch.check()
       let result: WorkerRunResult
       switch (stage.kind) {
         case "structured":
           result = {
             kind: "provider",
-            job: await stage.runner.execute(claimed, {
-              ...stage.request,
-              ...(this.options.signal ? { signal: this.options.signal } : {}),
-            }),
+            job: await stage.runner.execute(claimed, watch.request(stage.request)),
           }
           break
         case "local":
@@ -131,17 +126,11 @@ export class WorkerRuntime {
         default:
           return this.assertNever(stage)
       }
+      watch.check()
       if (heartbeatError) throw heartbeatError
       return result
     } catch (error) {
-      if (
-        error instanceof ProviderError &&
-        (error.code === "subscription-unverified" ||
-          error.code === "route-re-review-required" ||
-          error.code === "subscription-connection-changed" ||
-          error.code === "capacity-unknown" ||
-          error.code === "capacity-limit")
-      ) {
+      if (isStagePreparationRefusal(error)) {
         const execution = this.options.storage.execution
         const lease = this.lease(claimed)
         const job = execution.failProviderJob({ lease, code: error.code, retryable: false })
@@ -154,6 +143,7 @@ export class WorkerRuntime {
       this.options.storage.execution.releaseForMaintenance(this.lease(claimed))
       return { kind: "idle" }
     } finally {
+      watch.close()
       clearInterval(heartbeat)
     }
   }

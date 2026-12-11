@@ -15,6 +15,7 @@ export function withinDefaultRunBudget(budget: RunBudget) {
     budget.maxOutputTokens <= defaultBudget.maxOutputTokens
   )
 }
+
 export async function prepareStageRequest(input: {
   readonly setup: StudySetupRevision
   readonly stage: StructuredStage

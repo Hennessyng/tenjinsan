@@ -1,7 +1,7 @@
 import type { ReactElement } from "react"
 import { useEffect, useRef, useState } from "react"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
-import { captureEditSave, requestDeparture } from "../library/useUnsavedEdits.ts"
+import { requestDeparture } from "../library/useUnsavedEdits.ts"
 import { SourceRequestError, sourceCommand, sourceRequest } from "../source-viewer/client.ts"
 import { SourceFrame } from "../source-viewer/SourceRoutes.tsx"
 import type { Revision } from "./client.ts"
@@ -15,7 +15,6 @@ export function RevisionRoutes(): ReactElement {
   const study = window.location.pathname.split("/")[2] ?? ""
   const endpoint = `/api/revision-page/${encodeURIComponent(study)}`
   const [state, setState] = useState<Revision | null>(null)
-  const [provider, setProvider] = useState("0")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const alert = useRef<HTMLParagraphElement>(null)
@@ -24,7 +23,6 @@ export function RevisionRoutes(): ReactElement {
     sourceRequest(endpoint, RevisionState, controller.signal).then(
       (value) => {
         setState(value)
-        setProvider("0")
       },
       (failure: unknown) => {
         if (controller.signal.aborted) return
@@ -37,36 +35,17 @@ export function RevisionRoutes(): ReactElement {
   useEffect(() => {
     if (error) alert.current?.focus()
   }, [error])
-  async function decide(action: "fork" | "provider" | "consent"): Promise<void> {
-    const committed = captureEditSave()
+  async function fork(): Promise<void> {
     if (!state) return
-    const reviewUrl = state.reviewUrl
-    if (action === "consent" && reviewUrl) {
-      requestDeparture(() => window.location.assign(reviewUrl))
-      return
-    }
     setBusy(true)
     setError(false)
     const input = {
-      action,
+      action: "fork",
       expectedSetupRevisionId: state.view.setup.id,
-      ...(action === "provider"
-        ? {
-            provider: state.choices[Number(provider)]?.provider,
-            model: state.choices[Number(provider)]?.model,
-          }
-        : {}),
     }
     try {
-      if (action === "fork") {
-        const fork = await sourceCommand(endpoint, input, ForkedRevision)
-        requestDeparture(() => window.location.assign(`/revisions/${fork.forkStudyId}`))
-      } else {
-        const updated = await sourceCommand(endpoint, input, RevisionState)
-        setState(updated)
-        setProvider("0")
-        committed(true)
-      }
+      const forked = await sourceCommand(endpoint, input, ForkedRevision)
+      requestDeparture(() => window.location.assign(`/revisions/${forked.forkStudyId}`))
     } catch (failure) {
       if (failure instanceof SourceRequestError) {
         setState(await sourceRequest(endpoint, RevisionState, new AbortController().signal))
@@ -91,7 +70,7 @@ export function RevisionRoutes(): ReactElement {
         )}
       </SourceFrame>
     )
-  const { view, available, canEdit, choices } = state
+  const { view, canEdit } = state
   const { setup, parent, grant, analysis, history } = view
   const approved = grant?.kind === "active"
   return (
@@ -139,33 +118,16 @@ export function RevisionRoutes(): ReactElement {
         <RevisionForkControls
           busy={busy}
           onFork={() => {
-            void decide("fork")
+            void fork()
           }}
         />
         <h2>{t("revision.provider.title")}</h2>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            void decide("provider")
-          }}
-        >
-          <label htmlFor="revision-provider">{t("revision.provider.label")}</label>
-          <select
-            id="revision-provider"
-            value={provider}
-            onChange={(event) => setProvider(event.target.value)}
-          >
-            {choices.map((choice, index) => (
-              <option value={index} key={`${choice.provider}/${choice.model}`}>
-                {choice.label}
-              </option>
-            ))}
-          </select>
-          <p>{t("revision.provider.note")}</p>
-          <button type="submit" disabled={busy}>
-            {t("revision.provider.review")}
-          </button>
-        </form>
+        <p>{t("setup.exclusive.history")}</p>
+        {state.reviewUrl && (
+          <p>
+            <a href={state.reviewUrl}>{t("setup.exclusive.rereview")}</a>
+          </p>
+        )}
         <h2>{t("revision.consent.title")}</h2>
         <p role="status">
           {approved ? t("revision.consent.approved") : t("revision.consent.required")}
@@ -196,20 +158,6 @@ export function RevisionRoutes(): ReactElement {
           </p>
         </details>
         <p>{t("revision.charges")}</p>
-        {!approved && (
-          <div>
-            {!available && <p>{t("revision.credentials")}</p>}
-            <button
-              type="button"
-              disabled={busy || !available || grant !== null}
-              onClick={() => {
-                void decide("consent")
-              }}
-            >
-              {t("revision.approve")}
-            </button>
-          </div>
-        )}
         <RevisionHistory history={history} currentId={setup.id} />
       </section>
     </SourceFrame>

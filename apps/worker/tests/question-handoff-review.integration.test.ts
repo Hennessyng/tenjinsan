@@ -1,46 +1,39 @@
-import { queueQuestions } from "@reading-studio/generation/queue-questions"
 import { afterEach, expect, it, vi } from "vitest"
 import { z } from "zod"
-import { runProductionWorker } from "../src/production-runtime.ts"
 import { WorkerRuntime } from "../src/runtime.ts"
+import { runManagedProduction } from "./managed-startup-fixture.ts"
 import { questionHandoffFixture } from "./question-handoff-fixture.ts"
 
 const fixtures: Awaited<ReturnType<typeof questionHandoffFixture>>[] = []
 afterEach(async () => {
+  for (const fixture of fixtures.splice(0)) await fixture.close()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
-  for (const fixture of fixtures.splice(0)) await fixture.close()
 })
 
 it("does not automatically schedule a consented setup with a persisted provider refusal", async () => {
-  // Given
   const fixture = await questionHandoffFixture()
   fixtures.push(fixture)
   fixture.storage.setupScheduling.record({
     grantId: fixture.grant.id,
     failure: "unsupported-model",
   })
-  // When
-  await runProductionWorker(AbortSignal.abort())
-  // Then
+  await runManagedProduction(fixture.flow, {
+    capacity: fixture.flow.capacity,
+    signal: AbortSignal.abort(),
+  })
   expect(fixture.storage.execution.listSetupJobs(fixture.setup.id)).toEqual([])
   expect(fixture.storage.counts().attempts).toBe(0)
+  expect(await fixture.flow.requests()).toHaveLength(0)
 })
 
-it.each(["superseded", "incompatible-bank"])(
+it.each(["superseded", "incompatible-bank"] as const)(
   "continues other queued work when the completed analysis handoff becomes %s",
   async (change) => {
-    // Given
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        throw new TypeError("Network forbidden")
-      }),
-    )
     const fixture = await questionHandoffFixture()
     fixtures.push(fixture)
-    const { storage, setup, grant, pipeline } = fixture
+    const { flow, storage, setup, grant, pipeline } = fixture
     pipeline.prepare(setup.id, grant.id)
     const runNext = WorkerRuntime.prototype.runNext
     let changed = false
@@ -54,8 +47,9 @@ it.each(["superseded", "incompatible-bank"])(
         result.job.stage === "analysis" &&
         result.job.state === "completed"
       ) {
-        changed = true
         const analysis = pipeline.prepare(setup.id, grant.id)
+        if (analysis.status !== "successful") return result
+        changed = true
         storage.sources.createStudy({
           id: "other-study",
           ownerId: grant.ownerId,
@@ -70,7 +64,7 @@ it.each(["superseded", "incompatible-bank"])(
           id: "other-grant",
           setupRevisionId: other.id,
         })
-        queueQuestions(storage, other.id, otherGrant.id, analysis)
+        pipeline.prepare(other.id, otherGrant.id)
         if (change === "superseded")
           storage.sources.appendSetup({
             record: { ...setup, id: "superseding-setup" },
@@ -96,31 +90,7 @@ it.each(["superseded", "incompatible-bank"])(
       return result
     })
     const logs = vi.spyOn(console, "info").mockImplementation(() => {})
-    const stop = new AbortController()
-    // When
-    const outcome = runProductionWorker(stop.signal).then(
-      () => null,
-      (error: unknown) => error,
-    )
-    const completed = vi
-      .waitFor(
-        () => {
-          if (stop.signal.aborted) return
-          expect(storage.interviews.latest("other-study")?.steps).toHaveLength(1)
-        },
-        { timeout: 8000 },
-      )
-      .then(
-        () => null,
-        (error: unknown) => error,
-      )
-    const first = await Promise.race([outcome, completed])
-    stop.abort()
-    const error = await outcome
-    await completed
-    // Then
-    expect(first).toBeNull()
-    expect(error).toBeNull()
+    await expect(runManagedProduction(flow, { capacity: flow.capacity })).resolves.toBeDefined()
     expect(changed).toBe(true)
     expect(storage.interviews.latest("other-study")?.steps).toHaveLength(1)
     expect(
@@ -140,6 +110,8 @@ it.each(["superseded", "incompatible-bank"])(
     ).toBe(true)
     if (change === "incompatible-bank")
       expect(storage.interviews.latest(setup.studyId)?.id).toBe("retained-bank")
+    expect(await flow.requests()).toHaveLength(12)
+    expect(flow.network).not.toHaveBeenCalled()
   },
   12000,
 )

@@ -64,17 +64,17 @@ it("offers local ChatGPT login independently of dispatch verification without co
       },
       {
         provider: "claude-subscription",
-        status: "prerequisites-missing",
+        status: "legacy-read-only",
         models: [],
         catalog: "not-checked",
         canConnect: false,
       },
       {
         provider: "grok-subscription",
-        status: "disconnected",
+        status: "legacy-read-only",
         models: [],
         catalog: "not-checked",
-        canConnect: true,
+        canConnect: false,
       },
     ],
   })
@@ -122,9 +122,14 @@ it("refuses fabricated eligibility or credentials without creating consent", asy
   expect(dependencies.reviewStorage.counts().grants).toBe(0)
 })
 
-it("persists disconnection fencing across API instances without changing sibling routes", async () => {
+it("preserves existing legacy fencing across API instances without executing legacy disconnect", async () => {
   // Given
   const { app, origin, dependencies, options, resource } = await fixture()
+  const installation = dependencies.sources.createInstallation({
+    id: "legacy-installation",
+    ownerId: dependencies.libraryOwnerId,
+  })
+  dependencies.reviewStorage.subscriptionConnections.disconnect(installation, "claude-subscription")
   const second = openStorage(options)
   resource.stores.push(second)
   const other = createApp({ ...dependencies, reviewStorage: second })
@@ -138,12 +143,12 @@ it("persists disconnection fencing across API instances without changing sibling
     },
   )
   // Then
-  expect(disconnected.status).toBe(200)
+  expect(disconnected.status).toBe(409)
   const snapshot = await other.request(`${origin}/api/subscription-connections`)
   expect(await snapshot.json()).toMatchObject({
     connections: [
       { provider: "chatgpt-subscription", connectionRevision: 0 },
-      { provider: "claude-subscription", connectionRevision: 1, status: "disconnected" },
+      { provider: "claude-subscription", connectionRevision: 1, status: "legacy-read-only" },
       { provider: "grok-subscription", connectionRevision: 0 },
     ],
   })

@@ -2,21 +2,16 @@ import {
   type SubscriptionProvider,
   SubscriptionSnapshot,
 } from "@reading-studio/contracts/subscriptions"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { z } from "zod"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
 import { SourceRequestError, sourceCommand, sourceRequest } from "../source-viewer/client.ts"
+import { ConnectionTicket } from "./ConnectionTicket.tsx"
 
-const names = {
-  "chatgpt-subscription": "ChatGPT",
-  "claude-subscription": "Claude",
-  "grok-subscription": "Grok",
-} as const
 type State =
   | { readonly kind: "loading" }
   | { readonly kind: "failed" }
   | { readonly kind: "ready"; readonly snapshot: SubscriptionSnapshot }
-
 export function SubscriptionConnections({
   onCatalog,
 }: {
@@ -25,61 +20,70 @@ export function SubscriptionConnections({
   const { t } = useLanguage()
   const [state, setState] = useState<State>({ kind: "loading" })
   const [busy, setBusy] = useState(false)
+  const load = useCallback(async (controller: AbortController) => {
+    try {
+      const snapshot = await sourceRequest(
+        "/api/subscription-connections",
+        SubscriptionSnapshot,
+        controller.signal,
+      )
+      if (!controller.signal.aborted) setState({ kind: "ready", snapshot })
+    } catch (error) {
+      if (controller.signal.aborted) return
+      if (
+        error instanceof SourceRequestError ||
+        error instanceof z.ZodError ||
+        error instanceof TypeError
+      )
+        setState({ kind: "failed" })
+      else throw error
+    }
+  }, [])
   useEffect(() => {
     if (state.kind === "ready") onCatalog?.(state.snapshot)
   }, [state, onCatalog])
   useEffect(() => {
     if (
       state.kind !== "ready" ||
-      !state.snapshot.connections.some((connection) => connection.status === "pending")
+      state.snapshot.deployment !== "local" ||
+      !state.snapshot.connections.some(
+        (connection) =>
+          connection.provider === "chatgpt-subscription" &&
+          connection.route === "codex-app-server" &&
+          connection.status === "pending",
+      )
     )
       return
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      void sourceRequest("/api/subscription-connections", SubscriptionSnapshot, controller.signal)
-        .then((snapshot) => {
-          if (!controller.signal.aborted) setState({ kind: "ready", snapshot })
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted) return
-          if (
-            error instanceof SourceRequestError ||
-            error instanceof z.ZodError ||
-            error instanceof TypeError
-          )
-            setState({ kind: "failed" })
-          else throw error
-        })
+      void load(controller)
     }, 1000)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [state])
+  }, [state, load])
   useEffect(() => {
     const controller = new AbortController()
-    void sourceRequest("/api/subscription-connections", SubscriptionSnapshot, controller.signal)
-      .then((snapshot) => {
-        if (!controller.signal.aborted) setState({ kind: "ready", snapshot })
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        if (
-          error instanceof SourceRequestError ||
-          error instanceof z.ZodError ||
-          error instanceof TypeError
-        )
-          setState({ kind: "failed" })
-        else throw error
-      })
+    void load(controller)
     return () => controller.abort()
-  }, [])
-  async function refresh(provider?: SubscriptionProvider, action = "disconnect") {
+  }, [load])
+  async function refresh(
+    provider?: SubscriptionProvider,
+    action: "connect" | "disconnect" | "refresh" = "disconnect",
+  ) {
+    if (
+      provider &&
+      (provider !== "chatgpt-subscription" ||
+        state.kind !== "ready" ||
+        state.snapshot.deployment !== "local")
+    )
+      return
     setBusy(true)
     try {
       const snapshot = provider
         ? await sourceCommand(
-            `/api/subscription-connections/${provider}/${action}`,
+            `/api/subscription-connections/chatgpt-subscription/${action}`,
             {},
             SubscriptionSnapshot,
           )
@@ -117,106 +121,40 @@ export function SubscriptionConnections({
           <>
             <p>{t(`subscription.deployment.${state.snapshot.deployment}`)}</p>
             {state.snapshot.connections.map((connection) => (
-              <section
+              <ConnectionTicket
                 key={connection.provider}
-                className="setup-codex-ticket"
-                aria-labelledby={`subscription-${connection.provider}`}
-              >
-                <div className="setup-codex-ticket-heading">
-                  <h3 id={`subscription-${connection.provider}`}>{names[connection.provider]}</h3>
-                  <p className="setup-connection-stamp" role="status">
-                    {t(`subscription.status.${connection.status}`)}
-                  </p>
-                </div>
-                <p>
-                  {t("subscription.candidate")}: <code>{connection.route}</code>
-                </p>
-                <p>{t("subscription.catalog")}</p>
-                {connection.billingRoute && <p>{t("subscription.billing")}</p>}
-                {connection.account && (
-                  <p>
-                    {connection.account.email ?? t("subscription.accountUnknown")} ·{" "}
-                    {connection.account.planType}
-                  </p>
-                )}
-                {connection.catalog === "checked" && (
-                  <ul aria-label={t("subscription.offeredModels")}>
-                    {connection.models.map((model) => (
-                      <li key={model.model}>
-                        {model.label} <code>{model.model}</code>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {connection.authUrl && (
-                  <p>
-                    <a href={connection.authUrl} target="_blank" rel="noopener noreferrer">
-                      {t("subscription.continueLogin")}
-                    </a>
-                  </p>
-                )}
-                <details>
-                  <summary>{t("subscription.prerequisites")}</summary>
-                  <ul>
-                    {connection.blockers.map((blocker) => (
-                      <li key={blocker}>{t(`subscription.blocker.${blocker}`)}</li>
-                    ))}
-                  </ul>
-                </details>
-                <div className="setup-actions">
-                  <button
-                    type="button"
-                    disabled={busy || !connection.canConnect}
-                    onClick={() => void refresh(connection.provider, "connect")}
-                  >
-                    {t("subscription.connect", { provider: names[connection.provider] })}
-                  </button>
-                  {state.snapshot.deployment === "local" && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void refresh(connection.provider)}
-                    >
-                      {t("subscription.disconnect", { provider: names[connection.provider] })}
-                    </button>
-                  )}
-                  {state.snapshot.deployment === "local" &&
-                    connection.provider !== "claude-subscription" &&
-                    connection.status === "connected" && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void refresh(connection.provider, "refresh")}
-                      >
-                        {t("subscription.refreshAccount")}
-                      </button>
-                    )}
-                </div>
-              </section>
+                connection={connection}
+                deployment={state.snapshot.deployment}
+                busy={busy}
+                onAction={(provider, action) => {
+                  void refresh(provider, action)
+                }}
+              />
             ))}
           </>
         )
-      default:
-        return assertNever(state)
+      default: {
+        const unreachable: never = state
+        throw new TypeError(`Unknown connection state: ${unreachable}`)
+      }
     }
   }
   return (
     <section className="setup-connection-slip" aria-labelledby="subscription-heading">
       <h2 id="subscription-heading">{t("subscription.title")}</h2>
-      <p>{t("subscription.partial")}</p>
+      <p>{t("setup.exclusive.intro")}</p>
       <p>{t("subscription.access")}</p>
       {content()}
       <button
         type="button"
         disabled={busy || state.kind === "loading"}
-        onClick={() => void refresh()}
+        onClick={() => {
+          void refresh()
+        }}
       >
         {t("subscription.refresh")}
       </button>
       <p>{t("subscription.disconnectNote")}</p>
     </section>
   )
-}
-function assertNever(value: never): never {
-  throw new TypeError(`Unexpected subscription state: ${value}`)
 }

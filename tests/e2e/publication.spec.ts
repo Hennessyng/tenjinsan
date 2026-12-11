@@ -1,18 +1,17 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
-import { publicationFixture } from "@reading-studio/server/publication-fixture"
+import { anonymousLocal } from "./anonymous-local.ts"
+import { historicalPublicationFixture } from "./historical-publication-fixture.ts"
 
 test.describe("publication approval and versioned downloads", () => {
   test.describe.configure({ mode: "serial" })
-  let fixture: Awaited<ReturnType<typeof publicationFixture>>
-  test.beforeEach(async ({ page }) => {
-    fixture = await publicationFixture()
-    await mkdir(".omo/evidence/reading-studio/task-28", { recursive: true })
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.goto(`${fixture.origin}${fixture.path}`)
+  let fixture: Awaited<ReturnType<typeof historicalPublicationFixture>>
+  let evidence: string
+  test.beforeEach(async ({ page }, testInfo) => {
+    fixture = await historicalPublicationFixture()
+    evidence = testInfo.outputPath("task-28")
+    await mkdir(evidence, { recursive: true })
+    await anonymousLocal(page, fixture, fixture.path)
   })
   test.afterEach(async () => fixture.close())
 
@@ -24,17 +23,17 @@ test.describe("publication approval and versioned downloads", () => {
       // Given
       await page.setViewportSize({ width, height: 900 })
       expect(await page.content()).not.toContain("Mira Canarystone")
-      await expect(page.getByRole("button", { name: "Publish /" })).toBeEnabled()
+      await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeEnabled()
       await page.screenshot({
-        path: `.omo/evidence/reading-studio/task-28/review-${width}.png`,
+        path: `${evidence}/review-${width}.png`,
         fullPage: true,
       })
       // When
-      await page.getByRole("button", { name: "Publish /" }).focus()
+      await page.getByRole("button", { name: "Publish", exact: true }).focus()
       await page.keyboard.press("Enter")
       await expect(page.getByRole("button", { name: "Generate approved files" })).toBeVisible()
       await page.screenshot({
-        path: `.omo/evidence/reading-studio/task-28/queued-${width}.png`,
+        path: `${evidence}/queued-${width}.png`,
         fullPage: true,
       })
       await page.getByRole("button", { name: "Generate approved files" }).click()
@@ -51,10 +50,8 @@ test.describe("publication approval and versioned downloads", () => {
         expect(bytes.length).toBeGreaterThan(100)
         expect(bytes.toString()).not.toContain("Mira Canarystone")
         expect(bytes.toString()).toContain(format === "PDF" ? "%PDF-" : "Ask a colleague")
-        if (width === 1280)
-          await download.saveAs(
-            `.omo/evidence/reading-studio/task-28/publication.${format.toLowerCase()}`,
-          )
+        if (format === "HTML") expect(bytes.toString()).toContain("何を聞いたか相手に尋ねる。")
+        if (width === 1280) await download.saveAs(`${evidence}/publication.${format.toLowerCase()}`)
         expect(download.suggestedFilename()).toMatch(
           new RegExp(`^publication-.+\\.${format.toLowerCase()}$`),
         )
@@ -63,17 +60,17 @@ test.describe("publication approval and versioned downloads", () => {
         true,
       )
       await page.screenshot({
-        path: `.omo/evidence/reading-studio/task-28/publication-${width}.png`,
+        path: `${evidence}/publication-${width}.png`,
         fullPage: true,
       })
       if (width === 1280) {
         await page.screenshot({
-          path: ".omo/evidence/reading-studio/task-28/publication.png",
+          path: `${evidence}/publication.png`,
           fullPage: true,
         })
         const snapshots = fixture.storage.publicationOutputs.list(fixture.lesson.studyId)
         await writeFile(
-          ".omo/evidence/reading-studio/task-28/manifests.json",
+          `${evidence}/manifests.json`,
           JSON.stringify(
             snapshots.map(({ publication }) => ({
               id: publication.id,
@@ -85,13 +82,13 @@ test.describe("publication approval and versioned downloads", () => {
           ),
         )
       }
-      await page.getByRole("button", { name: "Keep private /" }).click()
+      await page.getByRole("button", { name: "Keep private", exact: true }).click()
       await expect(page.getByRole("status")).toContainText("Kept private")
       await expect(page.getByRole("heading", { name: /Old version/ })).toBeVisible()
       await expect(page.getByRole("link", { name: "Download HTML" })).toBeVisible()
-      await expect(page.getByRole("button", { name: "Publish /" })).toBeDisabled()
+      await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeDisabled()
       await page.screenshot({
-        path: `.omo/evidence/reading-studio/task-28/stale-${width}.png`,
+        path: `${evidence}/stale-${width}.png`,
         fullPage: true,
       })
     })
@@ -99,18 +96,45 @@ test.describe("publication approval and versioned downloads", () => {
   test("stale browser approval cannot publish after Revise", async ({ page, context }) => {
     // Given
     const stale = await context.newPage()
-    await stale.goto(`${fixture.origin}${fixture.path}`)
-    await page.getByRole("button", { name: "Revise /" }).click()
-    // When
-    const response = stale.waitForResponse(
-      (reply) => reply.request().method() === "POST" && reply.url().includes("/publications/"),
-      { timeout: 10_000 },
-    )
-    await stale.getByRole("button", { name: "Publish /" }).click({ timeout: 10_000 })
-    // Then
-    expect((await response).status()).toBe(409)
-    expect(fixture.storage.counts().publications).toBe(0)
-    await stale.close()
+    try {
+      await stale.goto(`${fixture.origin}${fixture.path}`)
+      const publish = stale.getByRole("button", { name: "Publish", exact: true })
+      await writeFile(`${evidence}/stale-before-revise.html`, await stale.content())
+      await expect(publish).toBeEnabled()
+      await stale.screenshot({ path: `${evidence}/stale-before-revise.png`, fullPage: true })
+      await page.getByRole("button", { name: "Revise", exact: true }).click()
+      await expect(
+        page.getByRole("heading", { name: "Evidence and privacy", exact: true }),
+      ).toBeVisible()
+      await writeFile(`${evidence}/stale-after-revise.html`, await stale.content())
+      expect(fixture.storage.counts().publications).toBe(0)
+      // When
+      const [response] = await Promise.all([
+        stale.waitForResponse(
+          (reply) => reply.request().method() === "POST" && reply.url().includes("/publications/"),
+          { timeout: 10_000 },
+        ),
+        publish.click({ timeout: 10_000 }),
+      ])
+      // Then
+      expect(response.status()).toBe(409)
+      expect(fixture.storage.counts().publications).toBe(0)
+      await writeFile(
+        `${evidence}/stale-publish-result.json`,
+        JSON.stringify(
+          {
+            http: response.status(),
+            publications: fixture.storage.counts().publications,
+            staleURL: stale.url(),
+            mainURL: page.url(),
+          },
+          null,
+          2,
+        ),
+      )
+    } finally {
+      await context.close()
+    }
   })
 
   for (const width of [375, 768, 1280])
@@ -119,7 +143,7 @@ test.describe("publication approval and versioned downloads", () => {
     }) => {
       // Given
       await page.setViewportSize({ width, height: 900 })
-      await page.getByRole("button", { name: "Publish /" }).click()
+      await page.getByRole("button", { name: "Publish", exact: true }).click()
       const snapshot = fixture.storage.publicationOutputs.list(fixture.lesson.studyId)[0]
       if (!snapshot) throw new TypeError("Missing approval")
       for (const output of fixture.storage.publicationOutputs.outputs(snapshot.publication.id))
@@ -133,10 +157,10 @@ test.describe("publication approval and versioned downloads", () => {
         true,
       )
       await page.screenshot({
-        path: `.omo/evidence/reading-studio/task-28/error-${width}.png`,
+        path: `${evidence}/error-${width}.png`,
         fullPage: true,
       })
-      await page.getByRole("button", { name: "Revise /" }).click()
+      await page.getByRole("button", { name: "Revise", exact: true }).click()
       await expect(page.getByRole("heading", { name: "Evidence and privacy" })).toBeVisible()
     })
 })

@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from "vitest"
+import { managedServerChoice } from "./testing/managed-server-session.ts"
 import { sourceViewerFixture } from "./testing/source-viewer-fixture.ts"
 
 const fixtures: Awaited<ReturnType<typeof sourceViewerFixture>>[] = []
@@ -8,14 +9,16 @@ afterEach(async () => {
 
 it("reviews whole extracted scope and refuses unverified original attachments without disabling text-only Send", async () => {
   // Given
-  const fixture = await sourceViewerFixture({ providerAvailable: true })
+  const fixture = await sourceViewerFixture({
+    managedChatGPT: true,
+  })
   fixtures.push(fixture)
   const headers = { origin: fixture.origin, "content-type": "application/json" }
   // When
   const response = await fetch(`${fixture.origin}/api/study-setup/revision-fixture`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ provider: "anthropic" }),
+    body: JSON.stringify(managedServerChoice),
   })
   // Then
   expect(response.status).toBe(201)

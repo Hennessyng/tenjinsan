@@ -1,6 +1,7 @@
 import { contentDigest, Job, type Job as JobRecord, RunBudget } from "@reading-studio/contracts"
 import { ProviderError, ProviderReceipt } from "@reading-studio/providers"
 import type { Storage } from "@reading-studio/storage"
+import { interpretationVerified } from "./interpretation-check.ts"
 import { materializeLesson } from "./lesson.ts"
 import { LessonFixtureDraft } from "./lesson-contracts.ts"
 
@@ -15,6 +16,7 @@ export function lessonJobId(
 }
 
 export function loadSectionDraft(storage: Storage, entry: JobRecord): LessonFixtureDraft {
+  if (!interpretationVerified(storage, entry)) throw new ProviderError("analysis-incomplete")
   if (entry.state !== "completed" || !entry.checkpoint || entry.resultHash !== entry.checkpoint)
     throw new ProviderError("unauthorized")
   const attempt = storage.execution.listAttempts(entry.runId).at(-1)
@@ -30,6 +32,7 @@ export function loadSectionDraft(storage: Storage, entry: JobRecord): LessonFixt
 
 export function advanceLessonStage(storage: Storage, job: JobRecord): void {
   if (job.stage !== "lesson" || job.state !== "completed") return
+  if (!interpretationVerified(storage, job)) return
   const outline = storage.outlines.approved(job.inputRevisionId)
   const current = outline && storage.outlines.current(outline.studyId)
   if (!outline || current?.status !== "approved" || current.draft.id !== outline.id)
@@ -73,6 +76,7 @@ export function advanceLessonStage(storage: Storage, job: JobRecord): void {
     }
     return
   }
+  if (jobs.some((entry) => entry && !interpretationVerified(storage, entry))) return
   const drafts = jobs.map((entry) => {
     if (!entry) throw new ProviderError("unauthorized")
     return loadSectionDraft(storage, entry)

@@ -19,8 +19,7 @@ export function outlineStage(
   const brief = storage.briefs.approved(job.inputRevisionId)
   if (!brief || brief.setupRevisionId !== job.setupRevisionId)
     throw new TypeError("Current approved brief required")
-  const requestId = job.id.slice("outline-".length)
-  const request = storage.outlines.request(requestId)
+  const request = storage.outlines.request(job.id.slice("outline-".length))
   const currentOutline = storage.outlines.current(brief.studyId)
   if (
     request &&
@@ -82,15 +81,10 @@ export function outlineStage(
       for (const [index, section] of draft.sections.entries()) {
         if (section.questionIndex >= approvedQuestions.length)
           constraint(["sections", index, "questionIndex"], "approved-outline-question-index")
-        if (
-          [...section.sources, ...section.visualEvidence].some(
-            (span) => !known.has(JSON.stringify(span)),
-          )
-        )
-          context.addIssue({
-            code: "custom",
-            message: "outline citation outside approved evidence",
-          })
+        for (const field of ["sources", "visualEvidence"] as const) {
+          if (section[field].some((span) => !known.has(JSON.stringify(span))))
+            constraint(["sections", index, field], "approved-outline-citation")
+        }
       }
     }),
     instruction: `${JSON.stringify({ outlineContract })}\nWrite a bilingual teaching outline from this approved reader brief and retrieved book evidence. Return only the outline schema, not the input contract. Copy outlineContract.retained exactly, including qualification IDs, text, citations and order. questionIndex indexes only outlineContract.approvedQuestions, never interview answers; multiple sections may share an approved index. Copy exact citations from the citation table. No unsupported visual claims. ${request ? `Revision: ${JSON.stringify({ previous: request.content, feedback: request.feedback })}. ` : ""}Citations: ${JSON.stringify(selected.citations)} Passages: ${JSON.stringify(selected.passages)} Brief: ${JSON.stringify(brief)} Evidence: ${JSON.stringify(evidence)}`,

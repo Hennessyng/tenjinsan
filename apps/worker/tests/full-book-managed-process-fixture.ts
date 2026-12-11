@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
-import { createRequire } from "node:module"
 import { join } from "node:path"
 import { FULL_BOOK_MANAGED_PROFILE, FullBookManagedConsent } from "@reading-studio/contracts"
 import { registerSyntheticSubscriptionTool } from "@reading-studio/storage/test-support"
@@ -29,7 +28,7 @@ export function managedProcess(mode = "complete", hierarchyPolicy?: "direct-chil
       ),
     )
   const code = `#!${process.execPath}
-import{createInterface}from'node:readline';import{appendFileSync,writeFileSync}from'node:fs';import{randomUUID}from'node:crypto';import Database from ${JSON.stringify(createRequire(import.meta.resolve("@reading-studio/storage/test-support")).resolve("better-sqlite3"))};
+import{createInterface}from'node:readline';import{appendFileSync,writeFileSync}from'node:fs';import{randomUUID}from'node:crypto';import Database from ${JSON.stringify(import.meta.resolve("better-sqlite3"))};
 const capture=${JSON.stringify(capture)},half=${JSON.stringify(half)},mode=${JSON.stringify(mode)},output=mode==='replay'?'{':${JSON.stringify(JSON.stringify(hierarchyPolicy ? directOutput(f.budget.session, []) : pluralMapOutput(f.budget.session)))},thread=mode==='replay'?'fixed-replay-thread':randomUUID(),turn=randomUUID();
 const send=x=>process.stdout.write(JSON.stringify(x)+'\\n');const result=(id,x)=>send({id,result:x});
 const r=createInterface({input:process.stdin});r.on('line',line=>{appendFileSync(capture,line+'\\n');const m=JSON.parse(line);

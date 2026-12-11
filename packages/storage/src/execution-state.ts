@@ -19,6 +19,10 @@ export type LoadedJob = {
   readonly fence: number
 }
 
+export function cancelledJob(loaded: LoadedJob): JobRecord {
+  return transitionJob({ ...loaded.record, cancellationRequested: true }, { state: "cancelled" })
+}
+
 type JobVariant =
   | { readonly state: "queued" }
   | { readonly state: "running"; readonly lease: RunningJob["lease"] }

@@ -45,7 +45,6 @@ export async function uploadHarness(options?: {
   const capacity =
     options?.bookMapCapacity ?? (options?.managedCapacity ? managed?.capacity : undefined)
   const app = createApp({
-    ...(capacity ? { bookMapCapacity: capacity } : {}),
     ...(options?.queueAnalysis
       ? {
           onSetupSend: studySetupSend(sourceStorage, true, {
@@ -59,6 +58,7 @@ export async function uploadHarness(options?: {
       ? { studioAssets: loadStudioAssets(resolve(import.meta.dirname, "../../../studio/dist")) }
       : {}),
     reviewStorage: sourceStorage,
+    ...(capacity ? { bookMapCapacity: capacity } : {}),
     interviews: sourceStorage.interviews,
     providerAvailable: () => options?.providerAvailable ?? false,
     sources: sourceStorage.sources,

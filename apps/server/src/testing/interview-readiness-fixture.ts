@@ -1,5 +1,6 @@
-import { analysisCacheKey, type Job, type StudySetupRevision } from "@reading-studio/contracts"
+import type { Job } from "@reading-studio/contracts"
 import { z } from "zod"
+import { managedServerChoice } from "./managed-server-session.ts"
 import { uploadHarness } from "./upload-harness.ts"
 
 type JobVariant =
@@ -13,7 +14,11 @@ type JobVariant =
     }
 
 export async function readinessFixture() {
-  const harness = await uploadHarness({ providerAvailable: true })
+  const harness = await uploadHarness({
+    localSubscriptions: true,
+    managedChatGPT: true,
+    managedCapacity: true,
+  })
   const uploaded = await fetch(`${harness.origin}/api/imports/upload`, {
     method: "POST",
     headers: { origin: harness.origin, "content-type": "text/plain" },
@@ -33,7 +38,7 @@ export async function readinessFixture() {
     const response = await fetch(`${harness.origin}/api/study-setup/${revision}`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ provider: "anthropic", scope: "whole-document" }),
+      body: JSON.stringify({ ...managedServerChoice, scope: "whole-document" }),
     })
     if (response.status !== 201) throw new TypeError("Fixture draft failed")
     return z.object({ setupId: z.string() }).parse(await response.json()).setupId
@@ -76,25 +81,6 @@ export async function readinessFixture() {
       ...input,
     })
   }
-  function completeAnalysis(setup: StudySetupRevision) {
-    return storage.workflow.appendAnalysis({
-      parentRevisionId: null,
-      record: {
-        id: `analysis-${setup.id}`,
-        editionId: setup.editionId,
-        cacheInput: setup.analysis,
-        cacheKey: analysisCacheKey(setup.analysis),
-        status: "successful",
-        chapters: setup.analysis.scope.selected.map((selection) => ({
-          ...selection,
-          status: "complete",
-        })),
-        claims: [],
-        concepts: [],
-        qualifications: [],
-      },
-    })
-  }
   return {
     ...harness,
     storage,
@@ -103,7 +89,6 @@ export async function readinessFixture() {
     draft,
     decide,
     seedJob,
-    completeAnalysis,
     status: () => fetch(`${harness.origin}/api/interview-readiness/${study.id}`),
   }
 }

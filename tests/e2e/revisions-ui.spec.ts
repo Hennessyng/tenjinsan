@@ -1,19 +1,18 @@
 import { createHash } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
-import { publicationFixture } from "@reading-studio/server/publication-fixture"
+import { anonymousLocal } from "./anonymous-local.ts"
+import { historicalPublicationFixture } from "./historical-publication-fixture.ts"
 
-const evidence = ".omo/evidence/reading-studio/task-29"
 test.describe("revision studio UI", () => {
-  let fixture: Awaited<ReturnType<typeof publicationFixture>>
-  test.beforeEach(async ({ page }) => {
-    fixture = await publicationFixture()
+  let fixture: Awaited<ReturnType<typeof historicalPublicationFixture>>
+  let evidence: string
+  test.beforeEach(async ({ page }, testInfo) => {
+    page.setDefaultTimeout(10_000)
+    fixture = await historicalPublicationFixture()
+    evidence = testInfo.outputPath("task-29")
     await mkdir(evidence, { recursive: true })
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.goto(`${fixture.origin}${fixture.path}`)
+    await anonymousLocal(page, fixture, fixture.path)
   })
   test.afterEach(async () => fixture.close())
 
@@ -24,8 +23,11 @@ test.describe("revision studio UI", () => {
       test.setTimeout(90_000)
       // Given
       await page.setViewportSize({ width, height: 900 })
-      await page.getByRole("button", { name: "Publish /" }).click()
+      await page.getByRole("button", { name: "Publish", exact: true }).click()
       await page.getByRole("button", { name: "Generate approved files" }).click()
+      const published = fixture.storage.publicationOutputs.list(fixture.lesson.studyId)[0]
+      if (!published) throw new TypeError("Missing original publication")
+      expect(fixture.storage.publicationOutputs.current(published)).toBe(true)
       const originalFiles = new Map<
         string,
         { readonly href: string; readonly hash: string; readonly filename: string }
@@ -49,26 +51,32 @@ test.describe("revision studio UI", () => {
         })
       }
       // When
-      await page.getByRole("link", { name: "Study revisions /" }).click()
+      await page.getByRole("link", { name: "Study revisions", exact: true }).click()
       await page.screenshot({ path: `${evidence}/revision-${width}.png`, fullPage: true })
-      await page.getByRole("button", { name: "Fork a second lens /" }).focus()
+      await page.getByRole("button", { name: "Fork a second lens", exact: true }).focus()
       await page.keyboard.press("Enter")
-      await expect(page.getByRole("heading", { name: "Forked study /" })).toBeVisible()
+      await expect(page.getByRole("heading", { name: "Forked study", exact: true })).toBeVisible()
       const forkId = new URL(page.url()).pathname.split("/").at(-1)
       expect(forkId).not.toBe("study-fixture")
+      expect(fixture.storage.publicationOutputs.current(published)).toBe(true)
       await page.screenshot({ path: `${evidence}/fork-${width}.png`, fullPage: true })
-      await page.getByRole("link", { name: "Edit answers /" }).click()
+      await page.getByRole("link", { name: "Edit answers", exact: true }).click()
       await page.getByLabel("Your own response").fill("A second lens on listening")
       await page.getByRole("button", { name: "Save custom response" }).click()
-      await page.getByRole("link", { name: "Study revisions /" }).click()
-      await page.getByRole("link", { name: "Original study /" }).click()
-      await page.getByRole("link", { name: "Edit reading goal /" }).click()
-      await page.getByLabel("Purpose / 読書の目的").fill("Read for a different original goal")
-      await page.getByRole("button", { name: "Review brief /" }).click()
-      await page.getByRole("link", { name: "Study revisions /" }).click()
+      await page.getByRole("link", { name: "Study revisions", exact: true }).click()
+      await page.getByRole("link", { name: "Original study", exact: true }).click()
+      await page.getByRole("link", { name: "Edit reading goal", exact: true }).click()
+      await page
+        .getByRole("textbox", { name: "Purpose", exact: true })
+        .fill("Read for a different original goal")
+      await page.getByRole("button", { name: "Review brief", exact: true }).click()
+      await page.getByRole("link", { name: "Study revisions", exact: true }).click()
       await page.getByRole("link", { name: "Versioned HTML / PDF" }).click()
       // Then
-      await expect(page.getByRole("heading", { name: /Version 1.*Old version/ })).toBeVisible()
+      await expect(
+        page.getByRole("heading", { name: /Files, version 1.*Old version/ }),
+      ).toBeVisible()
+      expect(fixture.storage.publicationOutputs.current(published)).toBe(false)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       )
@@ -100,28 +108,48 @@ test.describe("revision studio UI", () => {
       )
     })
 
-    test(`requires fresh consent after a visible provider change at ${width}px`, async ({
+    test(`requires fresh consent after re-reviewing history with local ChatGPT at ${width}px`, async ({
       page,
     }) => {
       // Given
       await page.setViewportSize({ width, height: 900 })
-      await page.getByRole("link", { name: "Study revisions /" }).click()
+      const original = fixture.storage.sources.getLatestSetup("study-fixture")
+      if (!original) throw new TypeError("Missing historical setup")
+      const bank = fixture.storage.interviews.latest("study-fixture")
+      const answers = fixture.storage.interviews.answers(bank?.id)
+      await page.getByRole("link", { name: "Study revisions", exact: true }).click()
       // When
-      await page.getByLabel("Provider and model /").selectOption("anthropic")
-      await page.getByRole("button", { name: "Review provider change /" }).click()
+      await expect(page.getByLabel("Provider and model")).toHaveCount(0)
+      await page.getByRole("link", { name: "Re-review with local ChatGPT", exact: true }).click()
+      await page.getByRole("button", { name: "Review transmission", exact: true }).click()
+      const reviewUrl = page.url()
       // Then
-      await expect(page.getByRole("heading", { name: "Fresh provider consent /" })).toBeVisible()
+      await expect(
+        page.getByRole("heading", { name: "Review transmission", exact: true }),
+      ).toBeVisible()
+      await page.goto(`${fixture.origin}/revisions/study-fixture`)
       await expect(page.getByRole("status")).toContainText("Fresh consent required")
       await expect(page.getByText("New provider analysis required", { exact: false })).toBeVisible()
       await expect(page.getByRole("heading", { name: /Old setup version/ })).toBeVisible()
-      await expect(page.getByRole("link", { name: "Edit answers /" })).toHaveCount(0)
+      await expect(page.getByRole("link", { name: "Edit answers", exact: true })).toHaveCount(0)
       expect(fixture.storage.counts().grants).toBe(0)
-      await page.getByRole("button", { name: "Approve transmission /" }).focus()
+      expect(fixture.storage.sources.getSetup(original.id)).toEqual(original)
+      expect(fixture.storage.sources.getLatestSetup("study-fixture")?.analysis.provider).toBe(
+        "chatgpt-subscription",
+      )
       await page.screenshot({ path: `${evidence}/provider-consent-${width}.png`, fullPage: true })
+      await page.goto(reviewUrl)
+      await page.getByRole("button", { name: "Send", exact: true }).focus()
       await page.keyboard.press("Enter")
-      await expect(page.getByRole("status")).toContainText("Transmission approved")
+      await expect(page.getByRole("heading", { name: "Consent saved", exact: true })).toBeVisible()
+      await expect(
+        page.getByText(/An existing question bank has different analysis or context lineage/),
+      ).toBeVisible()
+      expect(fixture.storage.interviews.latest("study-fixture")).toEqual(bank)
+      expect(fixture.storage.interviews.answers(bank?.id)).toEqual(answers)
       expect(fixture.storage.counts().grants).toBe(1)
       expect(fixture.storage.counts().jobs).toBe(0)
+      expect(fixture.storage.counts().attempts).toBe(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       )

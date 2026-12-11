@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { openStorage } from "@reading-studio/storage"
-import {
-  completeGraphFixtures,
-  FixtureDatabase as Database,
-} from "@reading-studio/storage/test-support"
+import { completeGraphFixtures } from "@reading-studio/storage/test-support"
+import Database from "better-sqlite3"
 import { expect, it } from "vitest"
 import { inheritedConsentFixture } from "./full-book-budget-fixture.ts"
 

@@ -4,7 +4,7 @@ import { ownerJobsFixture } from "./testing/owner-jobs-fixture.ts"
 
 test("does not expose a valid job to another authenticated owner identity", async () => {
   // Given: an otherwise valid session identity that does not own the job.
-  const { fixture } = await ownerJobsFixture()
+  const { fixture } = await ownerJobsFixture("chatgpt-subscription")
   try {
     const foreign = createApp({
       libraryOwnerId: "foreign-owner",
@@ -37,7 +37,7 @@ test("does not expose a valid job to another authenticated owner identity", asyn
 
 test("hides a superseded setup and refuses an old job decision", async () => {
   // Given: the owner has approved a new setup after the old job was queued.
-  const { fixture, cookie } = await ownerJobsFixture()
+  const { fixture, cookie } = await ownerJobsFixture("chatgpt-subscription")
   try {
     const prior = fixture.storage.sources.getSetup("setup-jobs")
     if (!prior) throw new TypeError("Fixture setup missing")

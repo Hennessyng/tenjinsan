@@ -7,13 +7,19 @@ import {
   pdfFixture,
   zipFixture,
 } from "@reading-studio/ingestion/test-support"
-import { uploadHarness } from "@reading-studio/server/upload-fixture"
+import { anonymousLocal, proxyAnonymousApi } from "./anonymous-local.ts"
+import { managedUploadFixture } from "./managed-upload-fixture.ts"
 
-let harness: Awaited<ReturnType<typeof uploadHarness>>
-const evidence = process.env["TEN18_EVIDENCE_DIR"] ?? ".omo/evidence/TEN-18"
+let harness: Awaited<ReturnType<typeof managedUploadFixture>>
+let evidence: string
 test.beforeAll(async () => {
-  harness = await uploadHarness({ studioAssets: true, providerAvailable: true })
+  harness = await managedUploadFixture({ syntheticCapacity: true })
+})
+test.beforeEach(async ({ page }, testInfo) => {
+  evidence = process.env["TEN18_EVIDENCE_DIR"] ?? testInfo.outputPath("TEN-18")
   await mkdir(evidence, { recursive: true })
+  await proxyAnonymousApi(page, harness)
+  await anonymousLocal(page, harness, "http://127.0.0.1:4173/imports")
 })
 test.afterAll(async () => {
   await harness?.close()
@@ -59,7 +65,7 @@ for (const fixture of [
     page,
   }) => {
     // Given
-    await page.goto(`${harness.origin}/imports`)
+    await page.goto("http://127.0.0.1:4173/imports")
     await expect(page.getByLabel(/Choose EPUB/)).toBeVisible()
     if (fixture.format === "epub") await capture(page, "intake-empty")
     await page.getByLabel(/Choose EPUB/).setInputFiles({
@@ -90,7 +96,18 @@ for (const fixture of [
       await expect(page.getByText(/Omitted: word\/unsupported.xml/)).toBeVisible()
     await capture(page, `${fixture.format}-reader`)
     await page.getByRole("link", { name: "Set up a study", exact: true }).click()
-    await expect(page.getByRole("radio", { name: /Whole document/ })).toBeChecked()
+    await expect(
+      page.getByText(
+        "This setup includes every extracted resource and block, main chapters and supplementary text alike. There is nothing to select.",
+        { exact: true },
+      ),
+    ).toBeVisible()
+    await expect(
+      page.getByRole("combobox", { name: "Provider and model", exact: true }),
+    ).toContainText("ChatGPT subscription / Synthetic managed ChatGPT")
+    await page
+      .getByRole("combobox", { name: "Provider and model", exact: true })
+      .selectOption("chatgpt-subscription/study-model")
     await capture(page, `${fixture.format}-setup`)
     await page.getByRole("button", { name: "Review transmission", exact: true }).click()
     await expect(
@@ -108,7 +125,7 @@ test("TEN-18 malformed TXT is refused through the normal browser without a new s
 }) => {
   // Given
   const before = harness.sourceStorage.counts()
-  await page.goto(`${harness.origin}/imports`)
+  await page.goto("http://127.0.0.1:4173/imports")
   await page.getByLabel(/Choose EPUB/).setInputFiles({
     name: "invalid.txt",
     mimeType: "text/plain",

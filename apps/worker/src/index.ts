@@ -9,7 +9,7 @@ export const workerBootstrap = {
 } as const
 
 export async function runWorkerProcess(
-  options: { readonly signal?: AbortSignal; readonly capacity?: VerifiedRouteCapacity } = {},
+  options: { readonly capacity?: VerifiedRouteCapacity; readonly signal?: AbortSignal } = {},
 ): Promise<void> {
   process.stdout.write(`Reading studio worker ready: ${JSON.stringify(workerBootstrap)}\n`)
   if (process.env["STUDIO_SYNTHETIC_TEST_MODE"] === "enabled") {
@@ -27,15 +27,15 @@ export async function runWorkerProcess(
     return
   }
   const controller = new AbortController()
+  const signal = options.signal
+    ? AbortSignal.any([controller.signal, options.signal])
+    : controller.signal
   const stop = (): void => controller.abort()
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)
   try {
     const { runProductionWorker } = await import("./production-runtime.ts")
-    await runProductionWorker(
-      options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
-      options.capacity,
-    )
+    await runProductionWorker(signal, options.capacity)
   } finally {
     process.off("SIGINT", stop)
     process.off("SIGTERM", stop)

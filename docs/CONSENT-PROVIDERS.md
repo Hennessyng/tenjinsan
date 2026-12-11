@@ -8,31 +8,17 @@ Draft, revise or cancel does not transmit source text. New setup revisions and
 changed provider/scope need a new grant; a restored grant is history only. Keep
 user-provided private source and personal context out of shared fixtures and logs.
 
-| Provider | Model in current catalog | Credential |
-| --- | --- | --- |
-| OpenRouter | Account-offered structured-output models | server-side `OPENROUTER_API_KEY` |
-| Codex | Official App Server account-offered models | Official subscription sign-in, private backend-owned credentials |
-| Anthropic | `claude-sonnet-4-6` | server-side `ANTHROPIC_API_KEY` |
+| Current path | What Send requires |
+| --- | --- |
+| Ordinary summary (`app-summary-1`) | Local managed ChatGPT session, offered model, exact review binding, acknowledgement of application limits and any extraction omissions. One application attempt; no automatic retry or repair. |
+| Strict study (`whole-book-2`) | Local managed ChatGPT session, exact reviewed model and destination, and a valid capacity certificate and plan. Missing capacity refuses before grant, job or transmission. |
 
-OpenRouter replaces direct OpenAI API-key dispatch; Anthropic remains available.
-Historical direct-OpenAI jobs remain readable but cannot dispatch or retry.
-API keys are separate from chat subscriptions. Codex uses only the official
-OAuth/App Server connection, never scraping or a coding token sent to api.openai.com.
-Setup and Send recheck the exact offered model. The studio enforces a 32,000-byte
-serialized request ceiling before dispatch and a 6,000 output-token check when usage is reported.
-Codex has no studio max-output protocol field: oversized replies pause after receipt.
-The runner uses recorded per-job call/token budgets and usage receipts,
-with a durable 64-call cap across jobs for the same setup;
-**provider charges and prices are not estimated or guaranteed by this app**.
-Inspect provider billing separately before granting a call. Avoid entering API
-keys in browser forms, command arguments, terminal history or evidence files.
-
-For local use, leave the optional key fields empty until a credential is
-available, then edit the private root `.env` and restart the local launcher.
-The hosted `deploy/compose.yml` forwards optional keys from private
-`deploy/.env` to API and worker. Restart both after changing it. Do not assume
-a selectable option proves dispatch or successful generation. Do not put a key
-in `CANONICAL_ORIGIN` or `AUTH_SECRET`.
+OpenRouter, Anthropic, direct API keys and other subscriptions are not alternatives
+for new inference. Existing connection metadata or historical receipts do not grant
+dispatch or retry permission. The experimental native full-book release remains
+closed. The ordinary summary's byte/time limits do not certify strict capacity.
+See [ordinary summaries](APP-SUMMARIES.md) for the exact quantities. Provider
+tokens, internal requests, credits and cost are not controlled by those limits.
 
 Setup review explicitly grants selected book text, derived study material and
 reader context from a later *approved* brief for the exact setup. Old book-text-only
@@ -55,8 +41,7 @@ always remains BLOCKED. New-provider live checks use the ordinary owner studio.
 
 ## TEN-21 local tool-managed subscriptions
 
-Local ChatGPT and Grok Send now use official tools under the user-approved
-tool-managed execution contract. The current behavior, residual risks, observed
+Only managed local ChatGPT is admitted for current inference. The residual risks, observed
 identity binding and verification limits are in [Local subscriptions](LOCAL-SUBSCRIPTIONS.md).
 Budgets count Tenjinsan-issued generation attempts, not all internal provider/tool
 requests; they are not hard cost or generation caps. Review and job-result screens
@@ -221,11 +206,10 @@ study was used to infer these guarantees, and no test failure was hidden by this
 
 </details>
 
-## Existing official Codex route
+## Historical Codex route (not a fallback)
 
-Install the official Codex CLI on the backend and set `STUDIO_CODEX_BINARY` if
-it is not on PATH. In Setup choose Connect Codex, follow the official sign-in
-link, then Refresh connection and models. Disconnect removes local access.
+For new inference use the local managed ChatGPT connection described above,
+not a historical Codex grant. Disconnect removes local access.
 Credentials are stored below the private data root, separated by owner and
 installation, and shared by API and worker. Never copy an existing personal
 Codex home into the studio. Neither credentials nor book text appear in connection JSON.
@@ -236,9 +220,9 @@ An unavailable/rejected official route disables Send and blocks F4.
 No permitted two-book inputs, lenses, credentials or private source checks were
 supplied for this implementation. Protocol fixtures establish plumbing only.
 
-1. Privately obtain permission for two distinct real books and their interview
-   lenses, including the approved Deep Work audiobook EPUB case. Do not commit them.
-2. In both local and hosted studio, sign in as the owner, connect official Codex,
+1. Privately obtain permission for two distinct books and their interview
+   lenses. Do not commit them.
+2. In a local studio, connect managed ChatGPT,
    select an offered model, review studio caps and the whole-document coverage, then approve Send.
 3. Complete both studies through the normal workflow. Privately compare quotations,
    claims, qualifications, translation and teaching outputs to each source using

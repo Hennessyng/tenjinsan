@@ -1,13 +1,18 @@
 import { Question } from "@reading-studio/contracts"
 import { generateQuestions } from "@reading-studio/generation/questions"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { persistedQuestionIdentity } from "../src/persisted-question-identity.ts"
 import { questionsStage, saveQuestions } from "../src/production-questions.ts"
 import { questionIdentityFixture } from "./question-identity-fixture.ts"
+import { verifiedQuestionHistory } from "./question-persistence-history.ts"
 import { referenceDraft } from "./question-reference-fixture.ts"
 
 const fixtures: ReturnType<typeof questionIdentityFixture>[] = []
+let history: Awaited<ReturnType<typeof verifiedQuestionHistory>>
+beforeAll(async () => {
+  history = await verifiedQuestionHistory()
+})
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
@@ -23,10 +28,11 @@ afterEach(() => {
     vi.restoreAllMocks()
     for (const fixture of fixtures.splice(0)) fixture.close()
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   }
 })
 function given() {
-  const fixture = questionIdentityFixture()
+  const fixture = questionIdentityFixture(history)
   fixtures.push(fixture)
   return fixture
 }
