@@ -1,12 +1,14 @@
 import {
   isSubscriptionProvider,
+  LOCAL_CHATGPT_INFERENCE_POLICY,
   type NormalizationRevision,
   SetupSchedulingFailure,
   type StudySetupRevision,
   sameSubscriptionDestination,
 } from "@reading-studio/contracts"
 import { translate } from "@reading-studio/contracts/i18n"
-import { ProviderError } from "@reading-studio/providers"
+import { ProviderError, requireInferenceReview } from "@reading-studio/providers"
+import { LiveStudyGuardError } from "@reading-studio/storage"
 import { setupResult } from "@reading-studio/studio/study-setup"
 import type { Context } from "hono"
 import type { AppEnvironment } from "./middleware/access.ts"
@@ -95,16 +97,40 @@ export async function checkSetupSend(
       )
     )
       return refuse("unauthorized", 409)
+    if (
+      input.setup.analysis.provider === "chatgpt-subscription" &&
+      input.setup.analysis.processing?.inferencePolicyVersion === LOCAL_CHATGPT_INFERENCE_POLICY &&
+      input.setup.analysis.analysisPromptVersion === "whole-book-2" &&
+      input.setup.analysis.analysisSchemaVersion === "whole-book-2" &&
+      input.setup.analysis.processing.synthesisVersion === "batched-original-check-4" &&
+      !input.setup.batchedVerificationReserve
+    ) {
+      const preparation = await preflightStudyDecision(context, {
+        ...input,
+        decision: "send",
+        cap: options.storage?.liveStudyGuard.limit(input.setup.id) ?? 64,
+        used: new Set(
+          (options.storage?.execution.listSetupJobs(input.setup.id) ?? []).flatMap(
+            (job) =>
+              options.storage?.execution.listAttempts(job.runId).map((attempt) => attempt.id) ?? [],
+          ),
+        ).size,
+        ...(options.bookMapCapacity ? { capacity: options.bookMapCapacity } : {}),
+      })
+      if (preparation)
+        return {
+          code: SetupSchedulingFailure.parse(preparation.headers.get("X-Preparation-Refusal")),
+          response: preparation,
+        }
+    }
+    requireInferenceReview(input.setup)
+    const guard = options.storage?.liveStudyGuard
+    if (guard && !guard.includes(input.setup.id)) return refuse("unauthorized", 409)
+    if (guard?.target && guard.used() >= guard.limit(input.setup.id))
+      return refuse("input-limit", 409)
     if (isSubscriptionProvider(input.setup.analysis.provider)) {
       if (!options.localSubscriptions || hasForwardedHeaders(context.req.raw.headers))
         return refuse("local-only", 403)
-      await refreshSubscription(
-        options.storage,
-        context.get("ownerId"),
-        input.setup.analysis.provider,
-      )
-      const currentRefusal = subscriptionSendRefusal(context, options, input.setup)
-      if (currentRefusal) return refuse(currentRefusal, 409)
     }
     const used = new Set(
       (options.storage?.execution.listSetupJobs(input.setup.id) ?? []).flatMap(
@@ -115,15 +141,24 @@ export async function checkSetupSend(
     const preparation = await preflightStudyDecision(context, {
       ...input,
       decision: "send",
-      ...(options.bookMapCapacity ? { capacity: options.bookMapCapacity } : {}),
-      cap: options.storage?.liveStudyGuard.limit(input.setup.id) ?? 64,
+      cap: guard?.limit(input.setup.id) ?? 64,
       used,
+      ...(options.bookMapCapacity ? { capacity: options.bookMapCapacity } : {}),
     })
     if (preparation)
       return {
         code: SetupSchedulingFailure.parse(preparation.headers.get("X-Preparation-Refusal")),
         response: preparation,
       }
+    if (isSubscriptionProvider(input.setup.analysis.provider)) {
+      await refreshSubscription(
+        options.storage,
+        context.get("ownerId"),
+        input.setup.analysis.provider,
+      )
+      const currentRefusal = subscriptionSendRefusal(context, options, input.setup)
+      if (currentRefusal) return refuse(currentRefusal, 409)
+    }
     if (
       !(await options.available(
         input.setup.analysis.provider,
@@ -139,6 +174,8 @@ export async function checkSetupSend(
       )
     return null
   } catch (error) {
+    if (error instanceof LiveStudyGuardError)
+      return refuse(error.code === "outcome-unknown" ? "outcome-unknown" : "unauthorized", 409)
     if (!(error instanceof ProviderError)) throw error
     return refuse(SetupSchedulingFailure.parse(error.code), 409)
   }

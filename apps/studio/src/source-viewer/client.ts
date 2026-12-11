@@ -1,3 +1,4 @@
+import { SetupSchedulingFailure } from "@reading-studio/contracts/setup-progress"
 import {
   BookEdition,
   NormalizationRevision,
@@ -22,12 +23,16 @@ export const Reader = z.strictObject({
 export class SourceRequestError extends Error {
   constructor(
     readonly status: number,
-    readonly refusal?: "provider-unavailable" | "connection-changed",
+    readonly refusal: SetupSchedulingFailure | null = null,
     readonly code: string | null = null,
   ) {
     super(`Source request failed (${status})`)
   }
 }
+const TransmissionRefusal = z.object({
+  error: SetupSchedulingFailure,
+  transmission: z.literal("not-sent"),
+})
 export class SourcePreparationError extends SourceRequestError {
   constructor(readonly failure: SourcePreparationFailure) {
     super(422)
@@ -65,34 +70,15 @@ export async function sourceCommand<T>(
       if (error instanceof SyntaxError) return null
       throw error
     })
-    if (response.status === 409 || response.status === 503) {
-      const refusal = z
-        .object({
-          error: z.enum([
-            "Selected provider unavailable",
-            "provider-unavailable",
-            "subscription-connection-changed",
-          ]),
-        })
-        .safeParse(body)
-      if (refusal.success)
-        throw new SourceRequestError(
-          response.status,
-          refusal.data.error === "Selected provider unavailable" ||
-            refusal.data.error === "provider-unavailable"
-            ? "provider-unavailable"
-            : "connection-changed",
-          refusal.data.error,
-        )
-    }
     if (response.status === 422) {
       const failure = SourcePreparationFailure.safeParse(body)
       if (failure.success) throw new SourcePreparationError(failure.data)
     }
+    const refusal = TransmissionRefusal.safeParse(body)
     const detail = z.object({ error: z.string() }).safeParse(body)
     throw new SourceRequestError(
       response.status,
-      undefined,
+      refusal.success ? refusal.data.error : null,
       detail.success ? detail.data.error : null,
     )
   }

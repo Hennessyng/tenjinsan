@@ -4,6 +4,7 @@ import { type Storage, SubscriptionLoginError } from "@reading-studio/storage"
 import type { Hono } from "hono"
 import { z } from "zod"
 import type { AppEnvironment, SecurityConfig } from "./middleware/access.ts"
+import { chatGPTModels } from "./subscription-model-access.ts"
 
 const loopback = new Set(["127.0.0.1", "::1", "[::1]", "localhost"])
 export function hasForwardedHeaders(headers: Headers): boolean {
@@ -37,10 +38,6 @@ export function configureSubscriptions(
   },
 ) {
   const { storage, local } = options
-  const logins = {
-    "chatgpt-subscription": storage.subscriptionLogin,
-    "grok-subscription": storage.grokSubscriptionLogin,
-  }
   function installation(ownerId: string): string {
     return (
       storage.sources.getInstallation(ownerId) ??
@@ -48,55 +45,54 @@ export function configureSubscriptions(
     )
   }
   function snapshot(ownerId: string): SubscriptionSnapshot {
-    const installationId = local ? installation(ownerId) : null
+    const installationId = storage.sources.getInstallation(ownerId)
     return SubscriptionSnapshot.parse({
       deployment: local ? "local" : "hosted",
       connections: SubscriptionProvider.options.map((provider) => {
         const revision = installationId
           ? storage.subscriptionConnections.revision(installationId, provider)
           : 0
+        const current = local && provider === "chatgpt-subscription"
         const session =
-          local && installationId && provider !== "claude-subscription"
-            ? logins[provider].status(installationId)
-            : null
+          current && installationId ? storage.subscriptionLogin.status(installationId) : null
         const dispatchReady =
           local &&
           installationId !== null &&
-          provider !== "claude-subscription" &&
-          logins[provider].canDispatch(installationId)
+          current &&
+          storage.subscriptionLogin.canDispatch(installationId)
         const profileBlocked =
           local &&
           installationId !== null &&
-          provider !== "claude-subscription" &&
-          logins[provider].profileBlocked(installationId)
+          current &&
+          storage.subscriptionLogin.profileBlocked(installationId)
         return {
           provider,
           route: routes[provider],
           status: !local
             ? "local-only"
-            : (session?.status ?? (revision > 0 ? "disconnected" : "prerequisites-missing")),
+            : provider !== "chatgpt-subscription"
+              ? "legacy-read-only"
+              : (session?.status ?? "disconnected"),
           connectionRevision: revision,
           canConnect:
             local &&
             !profileBlocked &&
-            provider !== "claude-subscription" &&
+            provider === "chatgpt-subscription" &&
             session?.status !== "pending" &&
             session?.status !== "connected",
           canDispatch: dispatchReady,
-          billingRoute: provider === "claude-subscription" ? null : "subscription-provider-managed",
+          billingRoute:
+            provider === "chatgpt-subscription" ? "subscription-provider-managed" : null,
           authUrl: session?.authUrl ?? null,
           catalog: session?.catalog ?? "not-checked",
-          models: session?.models ?? [],
+          models:
+            session && installationId
+              ? chatGPTModels(storage, { ownerId, installationId }, session)
+              : [],
           account: session?.account ?? null,
           blockers:
-            provider === "claude-subscription"
-              ? [
-                  "commercial-permission",
-                  "account-entitlement",
-                  "allowance-only",
-                  "tool-isolation",
-                  "live-proof",
-                ]
+            provider !== "chatgpt-subscription"
+              ? ["route-policy"]
               : profileBlocked
                 ? ["custom-configuration"]
                 : [],
@@ -118,6 +114,8 @@ export function configureSubscriptions(
     if (!context.req.header("origin")) return context.json({ error: "Forbidden" }, 403)
     const provider = SubscriptionProvider.safeParse(context.req.param("provider"))
     if (!provider.success) return context.json({ error: "Unknown subscription provider" }, 404)
+    if (provider.data !== "chatgpt-subscription")
+      return context.json({ error: "route-re-review-required", transmission: "not-sent" }, 409)
     let body: unknown
     try {
       body = await context.req.json()
@@ -127,51 +125,30 @@ export function configureSubscriptions(
     }
     if (!z.strictObject({}).safeParse(body).success)
       return context.json({ error: "invalid-connection-request", transmission: "not-sent" }, 400)
-    if (provider.data !== "claude-subscription") {
-      try {
-        const id = installation(context.get("ownerId"))
-        const login = logins[provider.data]
-        switch (context.req.param("action")) {
-          case "connect":
-          case "reconnect":
-            await login.connect(id)
-            break
-          case "refresh":
-            await login.refresh(id)
-            break
-          case "disconnect":
-            await login.disconnect(id)
-            break
-          default:
-            return context.json({ error: "Unknown action" }, 404)
-        }
-        return context.json(snapshot(context.get("ownerId")))
-      } catch (error) {
-        if (!(error instanceof SubscriptionLoginError)) throw error
-        return context.json(
-          { error: error.code, transmission: "not-sent" },
-          error.code === "connection-busy" ? 409 : 503,
-        )
+    try {
+      const id = installation(context.get("ownerId"))
+      const login = storage.subscriptionLogin
+      switch (context.req.param("action")) {
+        case "connect":
+        case "reconnect":
+          await login.connect(id)
+          break
+        case "refresh":
+          await login.refresh(id)
+          break
+        case "disconnect":
+          await login.disconnect(id)
+          break
+        default:
+          return context.json({ error: "Unknown action" }, 404)
       }
-    }
-    switch (context.req.param("action")) {
-      case "refresh":
-        return context.json(snapshot(context.get("ownerId")))
-      case "disconnect":
-        storage.subscriptionConnections.disconnect(
-          installation(context.get("ownerId")),
-          provider.data,
-        )
-        return context.json({
-          ...snapshot(context.get("ownerId")),
-          revocation: "not-attempted-no-authorized-route",
-        })
-      case "connect":
-      case "reconnect":
-        // Never accept eligibility assertions or credentials from the caller.
-        return context.json({ error: "prerequisites-missing", transmission: "not-sent" }, 409)
-      default:
-        return context.json({ error: "Unknown action" }, 404)
+      return context.json(snapshot(context.get("ownerId")))
+    } catch (error) {
+      if (!(error instanceof SubscriptionLoginError)) throw error
+      return context.json(
+        { error: error.code, transmission: "not-sent" },
+        error.code === "connection-busy" ? 409 : 503,
+      )
     }
   })
 }

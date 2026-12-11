@@ -15,7 +15,6 @@ it("defaults fresh drafts to bounded version4 without issuing a grant or accepti
     providerAvailable: true,
     localSubscriptions: true,
     managedChatGPT: true,
-    managedCapacity: true,
   })
   harnesses.push(harness)
   const imported = await fetch(`${harness.origin}/api/imports/upload`, {

@@ -24,6 +24,68 @@ function output(prompt) {
   if (prompt.includes("WITHHELD_FIXTURE_PASSAGE")) throw new Error("Excluded content transmitted")
   const line = prompt.split("\n").findLast((value) => value.startsWith("[{"))
   const blocks = JSON.parse(line)
+  const envelope = blocks[0]
+  if (scenario === "malformed") return "invalid"
+  if (envelope?.kind === "chapter-map") {
+    const source = blocks[1]
+    if (!source || typeof source.text !== "string") throw new Error("Missing chapter source")
+    const statement = {
+      text: "Fixture interpretation",
+      citations: [
+        {
+          resourcePath: source.resourcePath,
+          blockId: source.blockId,
+          start: source.start,
+          end: Math.min(source.end, source.start + 5),
+        },
+      ],
+    }
+    return JSON.stringify({
+      complete: true,
+      claimStatus: "claims",
+      purpose: statement,
+      claims: [statement],
+      concepts: [],
+      definitions: [],
+      examples: [],
+      qualifications: [],
+      uncertainties: [],
+      summary: statement,
+    })
+  }
+  if (envelope?.kind === "book-synthesis") {
+    const summary = envelope.maps[0]?.summary
+    if (!summary) throw new Error("Missing complete maps")
+    const statement = {
+      text: "Fixture book progression",
+      citations: summary.sources.map(({ resourcePath, blockId, start, end }) => ({
+        resourcePath,
+        blockId,
+        start,
+        end,
+      })),
+    }
+    return JSON.stringify({
+      complete: true,
+      representedGroupIds: envelope.groupIds,
+      thesis: [statement],
+      progression: [statement],
+      connections: [],
+      conflicts: [],
+      changesOfPosition: [],
+      uncertainties: [],
+    })
+  }
+  if (envelope?.kind === "original-verification") {
+    if (blocks.length < 2) throw new Error("Missing original verification context")
+    return JSON.stringify({
+      decisions: envelope.interpretations.map((item) => ({
+        id: item.id,
+        verdict: "supported",
+        explanation: "Authored fixture verdict, not live comprehension",
+      })),
+    })
+  }
   const block = blocks[0]
   if (!block || typeof block.text !== "string") throw new Error("Missing approved block")
   return scenario === "malformed"

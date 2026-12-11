@@ -21,6 +21,7 @@ export const SetupAnalysisProgress = z.enum([
 export type SetupAnalysisProgress = z.infer<typeof SetupAnalysisProgress>
 
 export const SetupSchedulingFailure = z.enum([
+  "route-re-review-required",
   "scheduling-interrupted",
   "local-only",
   "provider-unavailable",
@@ -36,7 +37,6 @@ export const SetupSchedulingFailure = z.enum([
   "analysis-window-limit",
   "empty-text-scope",
   "request-byte-limit",
-  "route-re-review-required",
   "capacity-unknown",
   "capacity-limit",
   "attempt-budget-limit",
@@ -44,7 +44,6 @@ export const SetupSchedulingFailure = z.enum([
   "unsupported-version",
 ])
 export type SetupSchedulingFailure = z.infer<typeof SetupSchedulingFailure>
-
 export const PreparationReason = z.enum([
   "analysis-window-limit",
   "empty-text-scope",

@@ -1,19 +1,17 @@
 import { mkdir } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
-import { sourceViewerFixture } from "@reading-studio/server/source-viewer-fixture"
+import { anonymousLocal } from "./anonymous-local.ts"
+import { anonymousManagedSetup } from "./anonymous-managed-setup.ts"
 
 test.describe("study-setup", () => {
-  let fixture: Awaited<ReturnType<typeof sourceViewerFixture>>
+  let fixture: Awaited<ReturnType<typeof anonymousManagedSetup>>
   test.beforeAll(async () => {
-    fixture = await sourceViewerFixture()
+    fixture = await anonymousManagedSetup()
     await mkdir(".omo/evidence/reading-studio/task-13", { recursive: true })
   })
   test.afterAll(async () => fixture.close())
   test.beforeEach(async ({ page }) => {
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
+    await anonymousLocal(page, fixture)
   })
   for (const width of [375, 768, 1280]) {
     test(`reviews whole-book setup and cancels without approval at ${width}px`, async ({
@@ -23,7 +21,7 @@ test.describe("study-setup", () => {
       await page.setViewportSize({ width, height: 900 })
       await page.goto(`${fixture.origin}/sources/revision-fixture`)
       await page.getByRole("link", { name: "Set up a study" }).click()
-      await page.getByLabel("Provider and model").selectOption("anthropic")
+      await page.getByLabel("Provider and model").selectOption({ index: 0 })
       await expect(page.getByRole("radio")).toHaveCount(0)
       await expect(page.getByRole("checkbox")).toHaveCount(0)
       await page.getByLabel("Provider and model").focus()
@@ -66,19 +64,17 @@ test.describe("study-setup", () => {
         fullPage: true,
       })
     })
-    test(`keeps missing-credential decisions safe and keyboard usable at ${width}px`, async ({
+    test(`keeps unavailable managed-session decisions safe and keyboard usable at ${width}px`, async ({
       page,
     }) => {
       // Given
-      const missing = await sourceViewerFixture({ providerAvailable: false })
+      const missing = await anonymousManagedSetup()
       try {
         await page.setViewportSize({ width, height: 900 })
-        await page.goto(`${missing.origin}/login`)
-        await page.getByLabel("Email").fill(missing.credentials.email)
-        await page.getByLabel("Password").fill(missing.credentials.password)
-        await page.getByRole("button", { name: "Log in" }).click()
-        await page.goto(`${missing.origin}/sources/revision-fixture/setup`)
+        await anonymousLocal(page, missing, "/sources/revision-fixture/setup")
         await page.getByRole("button", { name: "Review transmission" }).click()
+        missing.setAvailable(false)
+        await page.reload()
         // When / Then
         await expect(page.getByRole("status")).toBeVisible()
         await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled()
@@ -87,7 +83,7 @@ test.describe("study-setup", () => {
           headers: { origin: missing.origin },
           form: { decision: "send" },
         })
-        expect(rejected.status()).toBe(503)
+        expect(rejected.status()).toBe(409)
         expect(missing.storage.counts()).toMatchObject({ grants: 0, attempts: 0, jobs: 0 })
         await page.getByRole("button", { name: "Revise", exact: true }).focus()
         await page.keyboard.press("Tab")
@@ -111,7 +107,7 @@ test.describe("study-setup", () => {
     await page.getByRole("button", { name: "Review transmission" }).click()
     const stale = page.url()
     await page.getByRole("button", { name: "Revise", exact: true }).click()
-    await page.getByLabel("Provider and model").selectOption("anthropic")
+    await page.getByLabel("Provider and model").selectOption({ index: 0 })
     await page.getByRole("button", { name: "Review transmission" }).click()
     const fresh = page.url()
     // When
@@ -124,7 +120,7 @@ test.describe("study-setup", () => {
     })
     await page.goto(fresh)
     await page.getByRole("button", { name: "Send", exact: true }).click()
-    await expect(page.getByRole("heading", { name: "Transmission approved" })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Consent saved", exact: true })).toBeVisible()
     await expect(page.locator("[data-grant]")).toHaveAttribute("data-grant", /.+/)
     await page.screenshot({
       path: ".omo/evidence/reading-studio/task-13/approved.png",

@@ -2,11 +2,8 @@ import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { contentDigest, FullBookTestConsent, FullBookTestSession } from "@reading-studio/contracts"
 import { captureLibrary, openStorage } from "@reading-studio/storage"
-import {
-  Archive,
-  FixtureDatabase as Database,
-  restoreLibrary,
-} from "@reading-studio/storage/test-support"
+import { Archive, restoreLibrary } from "@reading-studio/storage/test-support"
+import Database from "better-sqlite3"
 import { expect, it } from "vitest"
 import { z } from "zod"
 import { executionClock as clock } from "./full-book-execution-fixture.ts"

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { SetupRevisionId } from "@reading-studio/contracts"
+import { LiveStudyGuardError } from "@reading-studio/storage"
 import type { Context, Hono } from "hono"
 import { z } from "zod"
 import type { AppEnvironment } from "./middleware/access.ts"
@@ -36,12 +37,15 @@ export function configureSetupDecision(
         ? context.json({ error: "Setup unavailable" }, 409)
         : context.html(helpers.unavailable(revision, locale), 409)
     if (!context.req.header("origin")) return context.text("Forbidden", 403)
-    const source = helpers.owned(revision, context.get("ownerId"))
     const id = SetupRevisionId.safeParse(context.req.param("setup"))
     const decision = Decision.safeParse(
       json ? await context.req.json() : await context.req.parseBody({ all: true }),
     )
     const setup = id.success ? sources.getSetup(id.data) : null
+    const source = helpers.owned(
+      context,
+      setup ? { studyId: setup.studyId, editionId: setup.editionId } : undefined,
+    )
     if (decision.success && decision.data.includeOriginal)
       return context.json({ error: "original-file-unavailable" }, 415)
     if (
@@ -53,6 +57,12 @@ export function configureSetupDecision(
       sources.getLatestSetup(source.study.id)?.id !== setup.id
     )
       return unavailable()
+    try {
+      options.storage?.liveStudyGuard.assertActive(setup.id)
+    } catch (error) {
+      if (error instanceof LiveStudyGuardError) return unavailable()
+      throw error
+    }
     const existing = sources.getGrant(`grant-${setup.id}`)
     const respond = (grantId: string) =>
       setupDecisionResponse(context, {

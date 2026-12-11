@@ -32,7 +32,7 @@ function snapshot(deployment: "local" | "hosted") {
     deployment,
     connections: providers.map((provider, index) => ({
       provider,
-      route: ["sign-in-with-chatgpt", "claude-code-unmodified", "grok-build"][index],
+      route: ["codex-app-server", "claude-code-unmodified", "grok-build"][index],
       status: deployment === "local" ? "prerequisites-missing" : "local-only",
       connectionRevision: 0,
       canConnect: deployment === "local" && provider !== "claude-subscription",
@@ -56,7 +56,7 @@ afterEach(() => {
 })
 
 it.each(["local", "hosted"] as const)(
-  "offers only supported local authentication in %s Setup without hiding legacy choices",
+  "offers only managed ChatGPT controls in %s Setup while retaining legacy text",
   async (deployment) => {
     // Given
     const request = vi.fn(async (_path: string) => Response.json(snapshot(deployment)))
@@ -73,23 +73,21 @@ it.each(["local", "hosted"] as const)(
       name: "Local subscription connections",
     })
     await waitFor(() =>
-      expect(within(panel).getAllByRole("button", { name: /^Connect / })).toHaveLength(3),
+      expect(within(panel).queryAllByRole("button", { name: /^Connect / })).toHaveLength(
+        deployment === "local" ? 1 : 0,
+      ),
     )
-    expect(within(panel).getByRole("button", { name: "Connect ChatGPT" })).toHaveProperty(
-      "disabled",
-      deployment === "hosted",
-    )
-    expect(within(panel).getByRole("button", { name: "Connect Grok" })).toHaveProperty(
-      "disabled",
-      deployment === "hosted",
-    )
-    for (const provider of ["Claude"])
-      expect(within(panel).getByRole("button", { name: `Connect ${provider}` })).toHaveProperty(
+    if (deployment === "local")
+      expect(within(panel).getByRole("button", { name: "Connect ChatGPT" })).toHaveProperty(
         "disabled",
-        true,
+        false,
       )
-    expect(screen.getByRole("option", { name: "Existing Anthropic API" })).toBeDefined()
-    expect(screen.getByRole("button", { name: "Connect Codex" })).toBeDefined()
+    else expect(within(panel).queryByRole("button", { name: "Connect ChatGPT" })).toBeNull()
+    for (const provider of ["Grok", "Claude"])
+      expect(within(panel).queryByRole("button", { name: `Connect ${provider}` })).toBeNull()
+    expect(screen.queryByRole("option", { name: "Existing Anthropic API" })).toBeNull()
+    expect(screen.getByText(/^Existing Anthropic API/)).toBeDefined()
+    expect(screen.queryByRole("button", { name: "Connect Codex" })).toBeNull()
     expect(submit).not.toHaveBeenCalled()
     expect(request).toHaveBeenCalledTimes(1)
     expect(request.mock.calls[0]?.[0]).toBe("/api/subscription-connections")
@@ -192,7 +190,7 @@ it("requires a new model selection when the selected connection disappears", asy
     </LanguageProvider>,
   )
   const option = await screen.findByRole("option", {
-    name: "chatgpt-subscription / chatgpt-subscription",
+    name: "ChatGPT subscription / chatgpt-subscription",
   })
   fireEvent.change(screen.getByRole("combobox", { name: "Provider and model" }), {
     target: { value: option.getAttribute("value") },
@@ -202,7 +200,7 @@ it("requires a new model selection when the selected connection disappears", asy
   // Then
   await waitFor(() =>
     expect(
-      screen.queryByRole("option", { name: "chatgpt-subscription / chatgpt-subscription" }),
+      screen.queryByRole("option", { name: "ChatGPT subscription / chatgpt-subscription" }),
     ).toBeNull(),
   )
   expect(screen.getByRole("button", { name: "Review transmission" })).toHaveProperty(

@@ -183,12 +183,21 @@ export class BookMapPipeline {
   stage(job: Job): StructuredStage {
     if (
       this.authority.storage.sources.getSetup(job.setupRevisionId)?.analysis
+        .analysisPromptVersion === WHOLE_BOOK_VERSION &&
+      this.definition !== bookMapDefinition
+    )
+      throw new BookMapError("unsupported-version")
+    if (
+      job.id.startsWith("check-") &&
+      this.authority.storage.sources.getSetup(job.setupRevisionId)?.analysis
         .analysisPromptVersion === WHOLE_BOOK_VERSION
-    ) {
-      if (this.definition !== bookMapDefinition) throw new BookMapError("unsupported-version")
-      if (job.id.startsWith("check-")) return interpretationCheckStage(this.authority, job)
+    )
+      return interpretationCheckStage(this.authority, job)
+    if (
+      this.authority.storage.sources.getSetup(job.setupRevisionId)?.analysis
+        .analysisPromptVersion === WHOLE_BOOK_VERSION
+    )
       return new WholeBookPipeline(this.authority).stage(job)
-    }
     const context = this.context(job.setupRevisionId, job.grant.id)
     const index = context.windows.findIndex((_, index) => `${context.identity}-${index}` === job.id)
     const window = context.windows[index]

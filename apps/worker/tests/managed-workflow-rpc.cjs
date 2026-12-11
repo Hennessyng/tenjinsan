@@ -94,7 +94,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       }
       const turn = `synthetic-turn-${index}`
       reply(id, { turn: { id: turn } })
-      if (output.fixtureTransport === "disconnect") process.exit(0)
+      if (output.fixtureTransport === "disconnect") {
+        process.exit(0)
+      }
       if (output.fixtureTransport === "rate-limited") {
         notify("turn/completed", {
           threadId: thread,

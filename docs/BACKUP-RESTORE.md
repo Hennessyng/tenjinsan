@@ -53,11 +53,52 @@ status and retry the backup only when safe.
 
 ## What the archive contains
 
-The age-encrypted payload is a version-1 logical JSON archive for storage schema 10.
+The age-encrypted payload is a version-1 logical JSON archive for logical schema 11.
 Its explicit table **and column** allowlist contains source/project/revision data,
 saved interviews, normalized source indexes, attempt metadata and referenced
 immutable blob bytes. Inline attempt responses and published output bytes become
 hash-addressed archive blobs. Unreferenced files are not collected.
+
+Schema 11 also requires the guarded-study ledger, membership, retirement, exact
+target approvals and migration-adoption barriers. Spend is preserved; restored
+shared budgets are inert and cannot authorize work. Schema-10 archives and incomplete
+policy manifests are refused rather than silently upgraded. A standalone guarded
+library without an adopted shared ledger refuses logical backup, rather than
+dropping the authorization cap during restore.
+
+### Guarded-library policy upgrade
+
+This is an exclusive operator rollout, not the normal online logical-backup path.
+Obtain the reviewed migration and an explicit adoption plan with every guarded
+target, owner/source identity, expected setup hash and spent count first.
+
+1. Identify and stop every library writer, including workers and old API binaries;
+   confirm no running/prepared/dispatching or uncertain provider work. Do not reset
+   those records to make the upgrade proceed.
+2. If a pre-upgrade rollback image is needed, use SQLite's consistent backup API or
+   a coordinated filesystem/volume snapshot while all writers are stopped. For the
+   filesystem route, preserve the database **and its existing WAL** at the same point
+   in time, together with required blob data. The SQLite backup API produces its own
+   consistent database image; do not pair that image with the source WAL. Never copy
+   only a live database, delete the WAL, or mix snapshots.
+   A physical image preserves installation/authentication identity; it is not a way
+   to export credentials or connect a different library. Keep it private and do not
+   inspect or manually transplant native credential/config files.
+3. Apply the reviewed schema migration without starting a worker. Migration 0018
+   appends immutable barriers for pre-existing guarded owners. All their sends,
+   consent creation, arming, enqueue, claim, reserve and dispatch remain blocked
+   until **all migration guards for that owner** have valid shared membership.
+4. Run the reviewed typed adoption operation under the same exclusive ownership,
+   without a live target configured. It validates the full owner/source reservation
+   scope, including unguarded same-source history. Any unexplained reservations or
+   active work refuses adoption atomically; do not remove barriers or adjust totals.
+5. Verify the adopted counts and retired targets before reopening the API in the
+   reviewed mode. The old scoped target intentionally refuses startup. New arming
+   for an owner with any budget requires explicit budget membership, even for a
+   different source. Fresh model/destination approval and Send remain separate gates.
+
+The barrier resolves through atomic membership creation, never by deleting or
+resetting the barrier. Failed adoption leaves the owner blocked, not partially live.
 
 The archive has a manifest SHA-256 plus SHA-256 validation for each referenced blob.
 It is not a copy of SQLite, a WAL file, a filesystem directory, or a SQL dump.
@@ -133,6 +174,11 @@ records (including unrelated retained content). Unreferenced blobs are unlinked
 after the domain deletion commits; any failed
 unlink is reported in `retainedBlobs`, not silently described as erased.
 Authentication and owner records are outside the deletion allowlist.
+
+Deletion is refused for a source or project protected by any retained shared budget
+(live or restored), and for an owner awaiting migration adoption. This check occurs
+inside the exclusive deletion transaction **before deletion triggers can be removed**.
+Do not use deletion to erase spending evidence, retirements or a blocked adoption.
 
 **Logical deletion is not secure erasure.** SQLite freelist/WAL pages, filesystem
 snapshots, SSD remapping, operating-system caches, swap and existing backups may

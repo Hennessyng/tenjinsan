@@ -6,6 +6,7 @@ type CaseOutcome = {
   readonly http: number
   readonly job?: string
   readonly attempts?: readonly string[]
+  readonly blocked?: string
   readonly checks?: {
     readonly multipart: number
     readonly ownerForm: number
@@ -23,7 +24,7 @@ type CaseOutcome = {
 }
 
 export async function recordCase(
-  deployment: MatrixDeployment,
+  deployment: Pick<MatrixDeployment, "snapshot">,
   result: CaseOutcome,
   setupId?: string,
 ) {

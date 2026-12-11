@@ -3,12 +3,13 @@ import { openStorage } from "@reading-studio/storage"
 import { afterEach, expect, it, vi } from "vitest"
 import { z } from "zod"
 import * as preparation from "./study-preparation.ts"
+import { managedServerChoice } from "./testing/managed-server-session.ts"
 import { sourceViewerFixture } from "./testing/source-viewer-fixture.ts"
 
 const fixtures: Awaited<ReturnType<typeof sourceViewerFixture>>[] = []
 afterEach(async () => {
-  vi.restoreAllMocks()
   for (const fixture of fixtures.splice(0)) await fixture.close()
+  vi.restoreAllMocks()
 })
 async function draft(fixture: Awaited<ReturnType<typeof sourceViewerFixture>>) {
   fixtures.push(fixture)
@@ -16,9 +17,11 @@ async function draft(fixture: Awaited<ReturnType<typeof sourceViewerFixture>>) {
   const response = await fetch(`${fixture.origin}/api/study-setup/revision-fixture`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ provider: "anthropic" }),
+    body: JSON.stringify(managedServerChoice),
   })
+  expect(response.status).toBe(201)
   const { setupId } = z.object({ setupId: z.string() }).parse(await response.json())
+  expect(fixture.storage.counts()).toMatchObject({ grants: 0, jobs: 0, attempts: 0 })
   const url = `${fixture.origin}/api/study-setup/revision-fixture/${setupId}`
   const send = (decision = "send") =>
     fetch(url, { method: "POST", headers, body: JSON.stringify({ decision }) })
@@ -30,7 +33,7 @@ it("preserves a provider refusal through replay and granted reload without anoth
   const schedule = vi.fn(() => {
     throw new ProviderError("unsupported-model")
   })
-  const fixture = await sourceViewerFixture({ onSetupSend: schedule })
+  const fixture = await sourceViewerFixture({ managedChatGPT: true, onSetupSend: schedule })
   const { send, url } = await draft(fixture)
   // When
   const saved = await send()
@@ -53,29 +56,35 @@ it("preserves a provider refusal through replay and granted reload without anoth
   expect(fixture.storage.counts()).toMatchObject({ grants: 1, jobs: 0, attempts: 0 })
 })
 
-it("rechecks provider availability before resuming saved but unscheduled consent", async () => {
+it("rechecks managed route availability before resuming saved but unscheduled consent", async () => {
   // Given
-  let available = true
   const schedule = vi.fn(() => {
     throw new TypeError("Synthetic scheduling interruption")
   })
   const fixture = await sourceViewerFixture({
+    managedChatGPT: true,
     onSetupSend: schedule,
-    providerAvailable: () => available,
   })
   const { send, url } = await draft(fixture)
-  await send()
-  available = false
+  const interrupted = await send()
+  expect(interrupted.status).toBe(200)
+  expect(await interrupted.json()).toMatchObject({
+    decision: "send",
+    schedulingFailure: "scheduling-interrupted",
+    canResume: true,
+  })
+  if (!fixture.managed) throw new TypeError("Missing synthetic managed connection")
+  fixture.managed.canDispatch.mockReturnValue(false)
   // When
   const resumed = await send("resume")
   // Then
   expect(resumed.status).toBe(200)
   expect(await resumed.json()).toMatchObject({
-    schedulingFailure: "provider-unavailable",
+    schedulingFailure: "subscription-connection-changed",
     canResume: false,
   })
   expect(await (await fetch(url)).json()).toMatchObject({
-    schedulingFailure: "provider-unavailable",
+    schedulingFailure: "subscription-connection-changed",
     canResume: false,
   })
   expect(schedule).toHaveBeenCalledTimes(1)
@@ -85,6 +94,7 @@ it("rechecks provider availability before resuming saved but unscheduled consent
 it("retains a sanitized scheduling refusal when the database is reopened", async () => {
   // Given
   const fixture = await sourceViewerFixture({
+    managedChatGPT: true,
     onSetupSend: () => {
       throw new ProviderError("unsupported-settings")
     },
@@ -108,7 +118,7 @@ it.each(["cancel", "revise"])(
   "keeps an HTML conflict response for %s after saved consent",
   async (decision) => {
     // Given
-    const fixture = await sourceViewerFixture()
+    const fixture = await sourceViewerFixture({ managedChatGPT: true })
     const { send, setupId } = await draft(fixture)
     await send()
     // When
@@ -127,7 +137,7 @@ it.each(["en", "ja"])(
   "uses a consent-only heading for an unscheduled HTML result in %s",
   async (language) => {
     // Given
-    const fixture = await sourceViewerFixture()
+    const fixture = await sourceViewerFixture({ managedChatGPT: true })
     const { setupId } = await draft(fixture)
     // When
     const response = await fetch(
@@ -148,7 +158,7 @@ it.each(["en", "ja"])(
 it("serializes duplicate Send acceptance when both requests passed the empty-grant check", async () => {
   // Given
   const schedule = vi.fn()
-  const fixture = await sourceViewerFixture({ onSetupSend: schedule })
+  const fixture = await sourceViewerFixture({ managedChatGPT: true, onSetupSend: schedule })
   const { send } = await draft(fixture)
   const reached = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()

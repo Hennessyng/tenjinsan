@@ -15,16 +15,16 @@ export class ProviderError extends Error {
       | "outcome-unknown"
       | "unauthorized"
       | "input-limit"
-      | "capacity-limit"
-      | "capacity-unknown"
-      | "route-re-review-required"
-      | "attempt-budget-limit"
-      | "analysis-incomplete"
-      | "unsupported-version"
       | "subscription-unverified"
       | "subscription-connection-changed"
+      | "question-revision-conflict"
       | "bank-incompatible"
-      | "question-revision-conflict",
+      | "capacity-unknown"
+      | "capacity-limit"
+      | "analysis-incomplete"
+      | "unsupported-version"
+      | "attempt-budget-limit"
+      | "route-re-review-required",
   ) {
     super(code)
   }

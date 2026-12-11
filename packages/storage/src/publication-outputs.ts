@@ -125,10 +125,16 @@ export class PublicationOutputs {
       )
   }
 
-  nextQueued(): PublicationOutput | null {
+  nextQueued(studyId = this.context.liveStudyGuard.target?.studyId): PublicationOutput | null {
+    if (
+      this.context.liveStudyGuard.target &&
+      studyId !== this.context.liveStudyGuard.target.studyId
+    )
+      throw new ContractBoundaryError("live study output target")
     const rows = this.context.sqlite
-      .prepare("SELECT record_json FROM publication_outputs WHERE state = 'queued' ORDER BY rowid")
-      .all()
+      .prepare(`SELECT o.record_json FROM publication_outputs o JOIN publication_snapshots s ON s.publication_id=o.publication_id
+        WHERE o.state = 'queued' AND (? IS NULL OR s.study_id=?) ORDER BY o.rowid`)
+      .all(studyId ?? null, studyId ?? null)
     for (const row of rows) {
       const output = PublicationOutput.parse(JSON.parse(rowSchema.parse(row).record_json))
       const snapshot = this.get(output.publicationId)

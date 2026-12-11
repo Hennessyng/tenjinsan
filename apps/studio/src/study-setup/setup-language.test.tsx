@@ -32,7 +32,7 @@ it.each([
   ["analysis-window-limit", "分析範囲の上限に達しました"],
   ["empty-text-scope", "この設定には抽出済みの本文がありません"],
 ] as const)(
-  "localizes preparation reason %s while retaining its diagnostic code",
+  "localizes preparation reason %s without exposing its diagnostic code",
   (reason, label) => {
     // Given
     history.replaceState(null, "", "/sources/revision-1/setup")
@@ -56,7 +56,7 @@ it.each([
     )
     // Then
     expect(screen.getByRole("alert").textContent).toContain(label)
-    expect(screen.getByText(reason, { selector: "code" })).toBeDefined()
+    expect(screen.queryByText(reason, { selector: "code" })).toBeNull()
   },
 )
 
@@ -64,11 +64,31 @@ it("localizes setup and connection controls without sending or connecting on dis
   // Given
   history.replaceState(null, "", "/sources/revision-1/setup")
   localStorage.setItem(LANGUAGE_STORAGE_KEY, "ja")
-  const request = vi.fn(async (_path: string, _options?: RequestInit) =>
-    Response.json({
-      normalization,
-      choices: [{ provider: "anthropic", model: "synthetic", label: "Anthropic synthetic" }],
-    }),
+  const request = vi.fn(async (path: string, _options?: RequestInit) =>
+    Response.json(
+      path === "/api/subscription-connections"
+        ? {
+            deployment: "local",
+            connections: [
+              {
+                provider: "chatgpt-subscription",
+                route: "codex-app-server",
+                status: "disconnected",
+                connectionRevision: 0,
+                canConnect: true,
+                canDispatch: false,
+                catalog: "not-checked",
+                models: [],
+                account: null,
+                blockers: [],
+              },
+            ],
+          }
+        : {
+            normalization,
+            choices: [{ provider: "anthropic", model: "synthetic", label: "Anthropic synthetic" }],
+          },
+    ),
   )
   vi.stubGlobal("fetch", request)
   // When
@@ -80,7 +100,8 @@ it("localizes setup and connection controls without sending or connecting on dis
   // Then
   expect(await screen.findByRole("heading", { name: "読書を設定する" })).toBeDefined()
   expect(screen.getByRole("button", { name: "送信内容を確認" })).toBeDefined()
-  expect(screen.getByRole("button", { name: "Codex に接続" })).toBeDefined()
+  expect(await screen.findByRole("button", { name: "ChatGPT に接続" })).toBeDefined()
+  expect(screen.queryByRole("button", { name: "Codex に接続" })).toBeNull()
   expect(screen.queryAllByRole("radio")).toHaveLength(0)
   expect(screen.queryAllByRole("checkbox")).toHaveLength(0)
   expect(screen.getByText(/抽出済みのすべての資料とブロックが含まれます/)).toBeDefined()

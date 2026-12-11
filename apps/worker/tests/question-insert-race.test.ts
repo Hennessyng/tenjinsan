@@ -1,14 +1,20 @@
 import { Question } from "@reading-studio/contracts"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { saveQuestions } from "../src/production-questions.ts"
 import { questionIdentityFixture } from "./question-identity-fixture.ts"
+import { verifiedQuestionHistory } from "./question-persistence-history.ts"
 
 const fixtures: ReturnType<typeof questionIdentityFixture>[] = []
+let history: Awaited<ReturnType<typeof verifiedQuestionHistory>>
+beforeAll(async () => {
+  history = await verifiedQuestionHistory()
+})
 afterEach(() => {
   vi.restoreAllMocks()
   for (const fixture of fixtures.splice(0)) fixture.close()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
 
 it.each([false, true])(
@@ -21,7 +27,7 @@ it.each([false, true])(
         throw new TypeError("Network forbidden")
       }),
     )
-    const fixture = questionIdentityFixture()
+    const fixture = questionIdentityFixture(history)
     fixtures.push(fixture)
     const current = fixture.scope("synthetic-race")
     const { job } = fixture.capture(current)

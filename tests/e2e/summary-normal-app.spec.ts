@@ -88,7 +88,6 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
     }
     // When: unsupported envelopes and empty input are refused before any book transmission.
     const beforeRefusal = fixture.counts()
-    // One 12,000-character legacy window exceeds the byte limit in UTF-8, even before framing.
     const large = await importProcessBook(page, fixture, {
       format: "txt",
       body: Buffer.from("あ".repeat(12_000)),
@@ -113,31 +112,35 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
       attempts: beforeRefusal.attempts,
       grants: beforeRefusal.grants,
     })
-    const legacyDraft = await page.request.post(
+    const strictDraft = await page.request.post(
       `${fixture.origin}/api/study-setup/${largeRevision}`,
       {
         headers: { origin: fixture.origin },
         data: { provider: "chatgpt-subscription", model: "study-model" },
       },
     )
-    expect(legacyDraft.status()).toBe(201)
-    const { setupId } = z.object({ setupId: z.string() }).parse(await legacyDraft.json())
+    expect(strictDraft.status()).toBe(201)
+    const { setupId } = z.object({ setupId: z.string() }).parse(await strictDraft.json())
     const setupUrl = `${fixture.origin}/api/study-setup/${largeRevision}/${setupId}`
     expect(await (await page.request.get(setupUrl)).json()).toMatchObject({
       setup: {
-        analysis: { analysisPromptVersion: "analysis-1", analysisSchemaVersion: "analysis-1" },
+        analysis: {
+          analysisPromptVersion: "whole-book-2",
+          analysisSchemaVersion: "whole-book-2",
+          processing: { capacityId: "unverified" },
+        },
       },
     })
-    const beforeLegacySend = fixture.counts()
-    const legacy = await page.request.post(setupUrl, {
+    const beforeStrictSend = fixture.counts()
+    const strict = await page.request.post(setupUrl, {
       headers: { origin: fixture.origin },
       data: { decision: "send" },
     })
-    expect(legacy.status()).toBe(422)
-    expect(await legacy.json()).toMatchObject({
-      coverage: { reason: "request-byte-limit", transmission: "not-sent" },
+    expect(strict.status()).toBe(422)
+    expect(await strict.json()).toMatchObject({
+      coverage: { reason: "capacity-unknown", transmission: "not-sent" },
     })
-    expect(fixture.counts()).toEqual(beforeLegacySend)
+    expect(fixture.counts()).toEqual(beforeStrictSend)
     const wire = await fixture.requests()
     expect(wire).toHaveLength(2)
     expectProcessSourceCoverage(

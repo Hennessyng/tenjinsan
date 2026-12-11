@@ -2,10 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { LocalSubscriptionSession } from "@reading-studio/contracts"
-import {
-  registerSyntheticSubscriptionTool,
-  SubscriptionToolRpc,
-} from "@reading-studio/storage/test-support"
+import { SubscriptionToolRpc } from "@reading-studio/storage/test-support"
 import { vi } from "vitest"
 import { z } from "zod"
 import { defaultSettings } from "../src/catalog.ts"
@@ -49,8 +46,7 @@ export async function given(input: {
   vi.stubGlobal("fetch", () => {
     throw new TypeError("Network forbidden")
   })
-  registerSyntheticSubscriptionTool(executable)
-  const rpc = new SubscriptionToolRpc(home, "chatgpt-subscription", true)
+  const rpc = new SubscriptionToolRpc(home)
   resources.push({ directory, rpc })
   await rpc.initialize()
   return {

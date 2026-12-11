@@ -1,54 +1,63 @@
 import { rmSync } from "node:fs"
 import { ProviderAdapter, ProviderRunner } from "@reading-studio/providers"
-import { expect, it } from "vitest"
-import { z } from "zod"
-import { seedActiveJob as seedQueuedJob } from "./fixtures.ts"
-import { providerWire } from "./providers-wire.ts"
+import { afterEach, expect, it, vi } from "vitest"
+import { seedActiveJob } from "./fixtures.ts"
+import { providerStage } from "./managed-provider-fixture.ts"
 
-for (const provider of ["openrouter", "anthropic"] as const) {
-  it(`${provider} pauses an accepted request on actual SDK timeout with no retry`, async () => {
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it.each(["openrouter", "anthropic"] as const)(
+  "refuses obsolete %s execution before a timeout, reservation or retry can occur",
+  async (provider) => {
     // Given
-    const fixture = seedQueuedJob({
+    const fixture = seedActiveJob({
       provider,
-      model: provider === "openrouter" ? "gpt-4.1-mini" : "claude-sonnet-4-6",
+      model: provider === "anthropic" ? "claude-sonnet-4-6" : "gpt-4.1-mini",
     })
-    const wire = await providerWire(["stall"])
-    const job = fixture.storage.execution.claimNextJob({
-      token: "lease",
-      now: "2026-01-01T00:00:00Z",
-      expiresAt: "2026-01-01T00:10:00Z",
+    const network = vi.fn(async () => {
+      throw new TypeError("External network forbidden")
     })
-    if (job?.state !== "running") throw new TypeError("Expected claimed job")
+    vi.stubGlobal("fetch", network)
+    const adapter = new ProviderAdapter({ provider, apiKey: "synthetic-only", timeoutMs: 100 })
+    const dispatch = vi.spyOn(adapter, "dispatch")
+    const measure = vi.spyOn(adapter, "measure")
+    const refresh = vi.spyOn(fixture.storage.subscriptionLogin, "refresh")
+    const grokSession = vi.spyOn(fixture.storage.grokSubscriptionLogin, "withSession")
     const runner = new ProviderRunner({
       storage: fixture.storage,
-      installationId: "installation-1",
       ownerId: "owner-1",
-      clock: () => new Date("2026-01-01T00:00:01Z"),
-      adapters: {
-        [provider]: new ProviderAdapter({
-          provider,
-          apiKey: "fixture",
-          baseURL: wire.baseURL,
-          timeoutMs: 100,
-        }),
-      },
+      installationId: "installation-1",
+      clock: () => new Date(),
+      adapters: { [provider]: adapter },
     })
+    const job = fixture.storage.execution.claimNextJob({
+      token: "legacy-route",
+      now: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 120000).toISOString(),
+    })
+    if (job?.state !== "running") throw new TypeError("Expected legacy fixture claim")
     try {
       // When
-      const result = await runner.execute(job, {
-        schema: z.strictObject({ answer: z.string() }),
-        instruction: "fixture",
-      })
+      const result = await runner.execute(job, providerStage)
       // Then
-      expect(result).toMatchObject({ state: "paused", reason: "outcome_unknown" })
-      expect(wire.requests).toHaveLength(1)
-      expect(fixture.storage.execution.listAttempts(job.runId)).toMatchObject([
-        { state: "outcome_unknown", usage: { kind: "unknown" }, resolution: "awaiting-owner" },
-      ])
+      expect(result).toMatchObject({
+        state: "failed",
+        error: { code: "route-re-review-required", retryable: false },
+      })
+      expect(fixture.storage.execution.listAttempts(job.runId)).toHaveLength(0)
+      expect(fixture.storage.execution.getRun(job.runId)?.reservedCalls).toBe(0)
+      expect(() => fixture.storage.execution.retryProviderJob(job.id)).toThrow()
+      expect(network).not.toHaveBeenCalled()
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(measure).not.toHaveBeenCalled()
+      expect(refresh).not.toHaveBeenCalled()
+      expect(grokSession).not.toHaveBeenCalled()
     } finally {
-      await wire.close()
       fixture.storage.close()
       rmSync(fixture.directory, { recursive: true, force: true })
     }
-  })
-}
+  },
+)

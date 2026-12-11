@@ -7,21 +7,21 @@
     "./source-document": "./src/source-document.ts",
     "./normalize": "./src/normalize.ts",
     "./archive": "./src/archive.ts",
+    "./pdf-dependency-policy": "./src/pdf/dependency-policy.ts",
     "./test-support": "./tests/fixtures.ts",
-    "./pdf-test-support": "./tests/pdf-test-support.ts",
-    "./pdf-dependency-policy": "./src/pdf/dependency-policy.ts"
+    "./pdf-test-support": "./tests/pdf-test-support.ts"
   },
   "scripts": {
     "build": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@reading-studio/contracts": "workspace:*",
-    "@zip.js/zip.js": "2.8.26",
-    "saxes": "6.0.0",
-    "zod": "4.6.5",
     "@embedpdf/engine-runtime": "3.0.0-next.16",
     "@embedpdf/engine-runtime-wasm32": "3.0.0-next.16",
-    "detect-libc": "2.1.2"
+    "@reading-studio/contracts": "workspace:*",
+    "@zip.js/zip.js": "2.8.26",
+    "detect-libc": "2.1.2",
+    "saxes": "6.0.0",
+    "zod": "4.6.5"
   },
   "devDependencies": {
     "pdfjs-dist": "6.4.299"

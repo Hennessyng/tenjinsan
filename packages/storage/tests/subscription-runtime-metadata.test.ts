@@ -28,6 +28,7 @@ describe.skipIf(process.platform === "win32")("running Node metadata boundary", 
     "wrong-name",
     "wrong-runtime",
   ] as const)("refuses %s runtime metadata before creating a supervisor", async (kind) => {
+    // Given
     const directory = await mkdtemp(join(tmpdir(), "ten27-node-metadata-"))
     directories.push(directory)
     let execPath: string | undefined = process.execPath
@@ -61,6 +62,7 @@ describe.skipIf(process.platform === "win32")("running Node metadata boundary", 
         throw new TypeError(`Unexpected metadata: ${kind satisfies never}`)
     }
     vi.stubGlobal("process", { ...process, execPath, release })
+    // When / Then
     expect(() =>
       launchSubscriptionTool(join(directory, "profile"), "chatgpt-subscription"),
     ).toThrow(SubscriptionLoginError)

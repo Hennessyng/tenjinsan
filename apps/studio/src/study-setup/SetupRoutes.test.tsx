@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { LanguageProvider } from "../i18n/LanguageProvider.tsx"
 import { SetupRoutes } from "./SetupRoutes.tsx"
+import { syntheticCurrentAnalysis, syntheticPreparedLocalReview } from "./setup-ui-fixture.ts"
 
 afterEach(() => {
   cleanup()
@@ -15,8 +16,8 @@ it("shows a safe preparation limit and every unsent range without claiming conse
     setup: {
       id: "setup-fixture",
       analysis: {
-        provider: "anthropic",
-        model: "claude-sonnet-4-6",
+        ...syntheticCurrentAnalysis,
+        model: "synthetic-model",
         normalizationRevisionId: "revision-fixture",
         scope: {
           kind: "whole-document",
@@ -40,7 +41,7 @@ it("shows a safe preparation limit and every unsent range without claiming conse
         },
       ],
     },
-    available: true,
+    ...syntheticPreparedLocalReview,
   }
   vi.stubGlobal(
     "fetch",
@@ -80,7 +81,7 @@ it("shows a safe preparation limit and every unsent range without claiming conse
   // Then
   const alert = await screen.findByRole("alert")
   expect(alert.textContent).toContain("Analysis window limit reached")
-  expect(alert.textContent).toContain("analysis-window-limit")
+  expect(alert.textContent).not.toContain("analysis-window-limit")
   expect(alert.textContent).toContain("document.txt")
   expect(alert.textContent).toContain("[0, 12)")
   expect(alert.textContent).toContain("No grant")
@@ -98,8 +99,8 @@ it.each(["queued", "analysis-ready", "attention", "not-scheduled"] as const)(
       setup: {
         id: "setup-fixture",
         analysis: {
-          provider: "anthropic",
-          model: "claude-sonnet-4-6",
+          ...syntheticCurrentAnalysis,
+          model: "synthetic-model",
           normalizationRevisionId: "revision-fixture",
           scope: {
             kind: "whole-document",
@@ -123,7 +124,7 @@ it.each(["queued", "analysis-ready", "attention", "not-scheduled"] as const)(
           },
         ],
       },
-      available: true,
+      ...syntheticPreparedLocalReview,
     }
     vi.stubGlobal(
       "fetch",

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { mkdir } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
 import { sourceViewerFixture } from "@reading-studio/server/source-viewer-fixture"
+import { anonymousLocal } from "./anonymous-local.ts"
 
 const evidence = `.omo/evidence/reading-studio/f1-f2-owner-jobs-followup/runs/${randomUUID()}`
 const defaultSettings = {
@@ -15,7 +16,7 @@ const defaultSettings = {
 test("owner sees current job, checkpoint and usage, then cancels from keyboard at mobile, tablet and desktop", async ({
   page,
 }) => {
-  // Given: an authenticated study with a queued analysis job in real SQLite.
+  // Given: the anonymous local owner's study with a historical queued job in SQLite.
   const fixture = await sourceViewerFixture({ studioAssets: true })
   try {
     const storage = fixture.storage
@@ -92,33 +93,29 @@ test("owner sees current job, checkpoint and usage, then cancels from keyboard a
       state: "queued",
     })
     await mkdir(evidence, { recursive: true })
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.waitForURL(`${fixture.origin}/`)
+    await anonymousLocal(page, fixture)
     await page.getByRole("status", { name: "Entering the library" }).waitFor({ state: "detached" })
-    await page.getByLabel("Selected study / 選択した読書").selectOption(owner.id)
+    await page.getByLabel("Selected study", { exact: true }).selectOption(owner.id)
     await Promise.all([
       page.waitForResponse(
         (response) =>
           response.url().endsWith("/api/library-selection") &&
           response.request().method() === "POST",
       ),
-      page.getByRole("button", { name: "Select study / 読書を選ぶ", exact: true }).click(),
+      page.getByRole("button", { name: "Select study", exact: true }).click(),
     ])
     for (const width of [375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto(`${fixture.origin}/jobs`)
       // When: the job ledger loads at each width.
       await expect(page.getByRole("heading", { name: /Study progress/ })).toBeVisible()
-      await expect(page.getByText("Unknown tokens / トークン数不明")).toHaveCount(0)
-      await expect(page.getByText(/Calls remaining in setup/)).toContainText("64 of 64")
-      await expect(page.getByRole("link", { name: "Source / 資料" })).toHaveAttribute(
+      await expect(page.getByText("Unknown tokens", { exact: true })).toHaveCount(0)
+      await expect(page.getByText(/Calls remaining in authorization/)).toContainText("64 of 64")
+      await expect(page.getByRole("link", { name: "Source", exact: true })).toHaveAttribute(
         "href",
         "/sources/revision-fixture",
       )
-      await expect(page.getByRole("link", { name: "New setup / 新しい設定" })).toHaveAttribute(
+      await expect(page.getByRole("link", { name: "New setup", exact: true })).toHaveAttribute(
         "href",
         "/sources/revision-fixture/setup",
       )
@@ -132,10 +129,10 @@ test("owner sees current job, checkpoint and usage, then cancels from keyboard a
     await cancel.focus()
     expect(await cancel.evaluate((element) => getComputedStyle(element).outlineWidth)).toBe("3px")
     await page.keyboard.press("Enter")
-    await expect(page.getByRole("heading", { name: /analysis · cancelled/ })).toBeVisible()
+    await expect(page.getByRole("heading", { name: /analysis · cancelled/i })).toBeVisible()
     expect(storage.execution.getJob("job-browser-jobs")?.state).toBe("cancelled")
     await page.screenshot({ path: `${evidence}/cancelled-1280.png`, fullPage: true })
-    await page.getByRole("link", { name: "New setup / 新しい設定" }).click()
+    await page.getByRole("link", { name: "New setup", exact: true }).click()
     await expect(page.getByRole("heading", { name: "Set up a study" })).toBeVisible()
     storage.execution.appendRun({
       id: "run-unknown-browser",
@@ -192,7 +189,7 @@ test("owner sees current job, checkpoint and usage, then cancels from keyboard a
     for (const width of [375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 })
       await page.goto(`${fixture.origin}/jobs`)
-      await expect(page.getByText("Unknown tokens / トークン数不明")).toBeVisible()
+      await expect(page.getByText(/^Usage: unknown tokens$/)).toBeVisible()
       await expect(page.getByRole("heading", { name: /Outcome unknown/ })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
@@ -211,7 +208,7 @@ test("owner sees current job, checkpoint and usage, then cancels from keyboard a
     await page.getByLabel(/I understand stopping/).check()
     await stop.focus()
     await page.keyboard.press("Enter")
-    await expect(page.getByRole("heading", { name: /analysis · cancelled/ })).toHaveCount(2)
+    await expect(page.getByRole("heading", { name: /analysis · cancelled/i })).toHaveCount(2)
     expect(storage.execution.getAttempt("attempt-unknown-browser")).toMatchObject({
       resolution: "stop-approved",
       usage: { kind: "unknown" },

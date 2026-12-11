@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { captureLibrary, openStorage } from "@reading-studio/storage"
-import { FixtureDatabase as Database, restoreLibrary } from "@reading-studio/storage/test-support"
+import { restoreLibrary } from "@reading-studio/storage/test-support"
+import Database from "better-sqlite3"
 import { expect, it } from "vitest"
 import { portableDestination, portableFixture } from "./full-book-portable-fixture.ts"
 

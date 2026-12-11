@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test"
 import { z } from "zod"
+import { anonymousLocal } from "./anonymous-local.ts"
+import {
+  attachBrowserManaged,
+  browserManagedChoice,
+  browserManagedOptions,
+} from "./anonymous-managed-setup.ts"
 import { briefFixture } from "./brief-fixture.ts"
+import { historicalWholeBookFork } from "./whole-book-fork-fixture.ts"
 
 const Revision = z.object({
   setup: z.object({ id: z.string(), studyId: z.string() }),
@@ -11,31 +18,30 @@ const Revision = z.object({
 test.describe("study revisions", () => {
   let fixture: Awaited<ReturnType<typeof briefFixture>>
   test.beforeEach(async ({ page }) => {
-    fixture = await briefFixture()
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
+    fixture = attachBrowserManaged(await briefFixture(browserManagedOptions))
+    await anonymousLocal(page, fixture)
     await expect(page).toHaveURL(`${fixture.origin}/`)
   })
   test.afterEach(async () => fixture.close())
 
-  test("forks through authenticated HTTP and edits independent answers in the browser", async ({
+  test("forks through local-owner HTTP and edits independent answers in the browser", async ({
     page,
   }) => {
     // Given / When
-    const result = await page.evaluate(async () => {
+    const history = historicalWholeBookFork(fixture)
+    const result = await page.evaluate(async (expected) => {
       const response = await fetch("/api/revisions/study-fixture/fork", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ expectedSetupRevisionId: "setup-brief" }),
+        body: JSON.stringify({ expectedSetupRevisionId: expected }),
       })
       return { status: response.status, body: await response.json() }
-    })
+    }, history.setup.id)
     // Then
     expect(result.status).toBe(201)
     const fork = Revision.parse(result.body)
-    expect(fork.analysis?.id).toBe("analysis-interview")
+    expect(fork.analysis?.id).toBe(history.analysis.id)
+    expect(fixture.storage.workflow.getAnalysis("analysis-interview")).toEqual(history.original)
     expect(fork.grant).toBeNull()
     await page.goto(`${fixture.origin}/interviews/${fork.setup.studyId}`)
     await page.getByLabel("Your own response").fill("A different reading goal")
@@ -45,6 +51,7 @@ test.describe("study revisions", () => {
     expect(definition).not.toBeNull()
     expect(fixture.storage.interviews.answers(definition?.id)).toHaveLength(1)
     expect(fixture.storage.interviews.answers("interview-fixture")).toHaveLength(0)
+    expect(fixture.storage.interviews.answers("interview-whole-fork")).toHaveLength(0)
   })
 
   test("requires a fresh transmission decision and excludes another provider's map", async ({
@@ -67,22 +74,31 @@ test.describe("study revisions", () => {
       return { status: response.status, body: await response.json() }
     }, setup)
     // Then
-    expect(result.status).toBe(201)
-    const revision = Revision.parse(result.body)
-    expect(revision.analysis).toBeNull()
-    expect(revision.grant).toBeNull()
+    expect(result.status).toBe(409)
+    expect(fixture.storage.sources.getLatestSetup("study-fixture")?.id).toBe(setup.id)
+    expect(fixture.storage.counts().grants).toBe(0)
+    const drafted = await page.request.post(`${fixture.origin}/api/study-setup/revision-fixture`, {
+      headers: { origin: fixture.origin },
+      data: { ...browserManagedChoice },
+    })
+    expect(drafted.status()).toBe(201)
+    const setupId = z.object({ setupId: z.string() }).parse(await drafted.json()).setupId
+    expect(
+      fixture.storage.revisions.current({
+        studyId: "study-fixture",
+        ownerId: fixture.storage.libraryOwnerId(),
+      }),
+    ).toMatchObject({ analysis: null, grant: null })
     const grant = await page.evaluate(async (id) => {
-      const response = await fetch("/api/revisions/study-fixture/grant", {
+      const response = await fetch(`/api/study-setup/revision-fixture/${id}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ expectedSetupRevisionId: id, categories: ["book-text"] }),
+        body: JSON.stringify({ decision: "send" }),
       })
       return response.status
-    }, revision.setup.id)
-    expect(grant).toBe(201)
-    expect(fixture.storage.sources.getGrant(`grant-${revision.setup.id}`)?.setupRevisionId).toBe(
-      revision.setup.id,
-    )
+    }, setupId)
+    expect(grant).toBe(200)
+    expect(fixture.storage.sources.getGrant(`grant-${setupId}`)?.setupRevisionId).toBe(setupId)
   })
 
   test("rejects stale fork requests without creating studies", async ({ page }) => {

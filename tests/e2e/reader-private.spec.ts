@@ -1,18 +1,25 @@
 import { expect, test } from "@playwright/test"
 import { evidenceFixture } from "@reading-studio/server/evidence-fixture"
+import { anonymousLocal, foreignFeatureStudy } from "./anonymous-local.ts"
 
-test("reader serves the current projection only to its owner", async ({ browser }) => {
+test("reader serves the local owner's projection anonymously but refuses a foreign study", async ({
+  browser,
+}) => {
   // Given
   const fixture = await evidenceFixture()
   const context = await browser.newContext({ javaScriptEnabled: false })
   const page = await context.newPage()
   try {
-    expect((await page.request.get(`${fixture.origin}${fixture.path}/read`)).status()).toBe(401)
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.goto(`${fixture.origin}${fixture.path}`)
+    await anonymousLocal(page, fixture, fixture.path)
+    expect((await page.request.get(`${fixture.origin}${fixture.path}/read`)).status()).toBe(200)
+    const foreignStudy = foreignFeatureStudy(fixture)
+    expect(
+      (
+        await page.request.get(
+          `${fixture.origin}/evidence/${foreignStudy}/${fixture.lesson.id}/read`,
+        )
+      ).status(),
+    ).toBe(404)
     // When
     await page.getByRole("link", { name: "Read bilingual lesson" }).click()
     // Then
@@ -40,18 +47,13 @@ test("reader serves the current projection only to its owner", async ({ browser 
   }
 })
 
-test("allows only the trusted scene runtime on the authenticated reading route", async ({
-  page,
-}) => {
+test("allows only the trusted scene runtime on the local reading route", async ({ page }) => {
   // Given
   const fixture = await evidenceFixture()
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))
   try {
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
+    await anonymousLocal(page, fixture, fixture.path)
     // When
     const response = await page.goto(`${fixture.origin}${fixture.path}/read`)
     // Then

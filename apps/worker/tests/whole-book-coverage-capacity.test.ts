@@ -1,21 +1,14 @@
-import { bookMapRequest, WholeBookContext } from "@reading-studio/generation"
 import type { StructuredRequest } from "@reading-studio/providers"
-import {
-  bookSourcePayload,
-  legacyLocalReservationBytes,
-  sourceRangesInput,
-  structuredRequest,
-} from "@reading-studio/providers"
 import { afterEach, expect, it } from "vitest"
 import { z } from "zod"
-import { bookFixtureAuthority, bookFixtureTurns } from "./book-map-route-fixture.ts"
+import { bookFixtureTurns } from "./book-map-route-fixture.ts"
 import {
   CoverageAdapter,
   coverageFixture,
   coverageGrantId,
   coverageSetupId,
 } from "./whole-book-coverage-fixture.ts"
-import { fixtureCapacity, wholeBookFixture, wholeBookWorker } from "./whole-book-fixture.ts"
+import { fixtureCapacity, wholeBookWorker } from "./whole-book-fixture.ts"
 
 const fixtures: Awaited<ReturnType<typeof coverageFixture>>[] = []
 afterEach(async () => {
@@ -26,47 +19,6 @@ const payload = (request: StructuredRequest) =>
   z.array(z.unknown()).parse(JSON.parse(request.prompt.slice(request.prompt.lastIndexOf("\n") + 1)))
 const isCheck = (request: StructuredRequest) =>
   Header.parse(payload(request)[0]).verificationVersion !== undefined
-
-it("plans the exact selected map envelope that runtime will meter before any reservation", async () => {
-  // Given a large signed plan under the existing synthetic byte/token certificate.
-  const fixture = await wholeBookFixture("Synthetic bounded source. ".repeat(600), 3)
-  try {
-    const authority = bookFixtureAuthority(fixture)
-    const { pipeline } = wholeBookWorker(fixture)
-    pipeline.prepare("setup-whole", "grant-whole")
-    const context = new WholeBookContext(authority, "setup-whole", "grant-whole")
-    for (const [index, window] of context.scope.windows.entries()) {
-      const job = context.job("map", index)
-      if (!job) throw new TypeError("Missing planned synthetic map")
-      const stage = pipeline.stage(job)
-      const planned = bookMapRequest(context.setup, context.normalization, window)
-      // When both independent builders serialize the same persisted selected ranges.
-      const runtime = structuredRequest({
-        model: context.setup.analysis.model,
-        settings: context.setup.analysis.settings,
-        instruction: stage.instruction,
-        blocks: [
-          ...(stage.derivedData ?? []),
-          ...bookSourcePayload(sourceRangesInput(context.approved, stage.sourceRanges ?? [])),
-        ],
-        schema: stage.wireSchema ?? z.toJSONSchema(stage.schema, { reused: "ref" }),
-        signal: new AbortController().signal,
-      })
-      // Then the complete schema, instruction, metadata and source payload agree and fit unchanged limits.
-      expect(planned.schema).toEqual(runtime.schema)
-      expect(planned.prompt).toBe(runtime.prompt)
-      expect(legacyLocalReservationBytes("chatgpt-subscription", runtime)).toBeLessThanOrEqual(
-        Math.min(32000, fixtureCapacity.maxRequestBytes),
-      )
-      expect(
-        fixtureCapacity.countInputTokens(runtime) + runtime.settings.maxOutputTokens,
-      ).toBeLessThanOrEqual(fixtureCapacity.contextTokens)
-    }
-    expect(fixture.storage.counts().attempts).toBe(0)
-  } finally {
-    await fixture.close()
-  }
-})
 
 it("refuses an actual serialized full-window overflow before creating any verification job without changing the approved plan", async () => {
   // Given

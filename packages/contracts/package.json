@@ -6,6 +6,8 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./export-ui": "./src/export-ui.ts",
+    "./primitives": "./src/primitives.ts",
     "./source": "./src/source.ts",
     "./source-scope": "./src/source-scope.ts",
     "./interview": "./src/interview.ts",
@@ -13,9 +15,7 @@
     "./provider": "./src/provider.ts",
     "./subscriptions": "./src/subscriptions.ts",
     "./setup-progress": "./src/setup-progress.ts",
-    "./i18n": "./src/i18n/index.ts",
-    "./export-ui": "./src/export-ui.ts",
-    "./primitives": "./src/primitives.ts"
+    "./i18n": "./src/i18n/index.ts"
   },
   "scripts": {
     "build": "tsc --noEmit -p tsconfig.json",

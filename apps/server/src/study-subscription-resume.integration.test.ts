@@ -1,8 +1,10 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { SubscriptionDestination, subscriptionDestination } from "@reading-studio/contracts"
 import { afterEach, expect, it, vi } from "vitest"
 import { z } from "zod"
+import { syntheticAnthropicCapacity } from "./testing/book-map-capacity.ts"
 import { sourceViewerFixture } from "./testing/source-viewer-fixture.ts"
 
 const resources: {
@@ -30,7 +32,18 @@ async function savedSubscription() {
   const schedule = vi.fn(() => {
     throw new TypeError("Synthetic scheduling interruption")
   })
-  const fixture = await sourceViewerFixture({ serverHost: "127.0.0.1", onSetupSend: schedule })
+  const capacity = {
+    ...syntheticAnthropicCapacity,
+    id: "synthetic-resume-capacity-v1",
+    provider: "chatgpt-subscription" as const,
+    model: "study-model",
+    destination: SubscriptionDestination.optional().parse(undefined),
+  }
+  const fixture = await sourceViewerFixture({
+    serverHost: "127.0.0.1",
+    onSetupSend: schedule,
+    bookMapCapacity: capacity,
+  })
   resources.push({ fixture, directory })
   const owner = fixture.storage.sources.listStudiesByEdition("edition-fixture")[0]
   if (!owner) throw new TypeError("Synthetic owner missing")
@@ -42,6 +55,12 @@ async function savedSubscription() {
     })
   await fixture.storage.subscriptionLogin.connect(installation)
   await fixture.storage.subscriptionLogin.settled(installation)
+  capacity.destination =
+    subscriptionDestination(
+      "chatgpt-subscription",
+      installation,
+      fixture.storage.subscriptionLogin.status(installation),
+    ) ?? undefined
   const headers = { origin: fixture.origin, "content-type": "application/json" }
   const draft = await fetch(`${fixture.origin}/api/study-setup/revision-fixture`, {
     method: "POST",

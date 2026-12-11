@@ -18,8 +18,8 @@ export const JobStatus = z.strictObject({
   attempts: z.number(),
   retryRemaining: z.number(),
   callBudgetRemaining: z.number(),
-  callBudgetLimit: z.number().int().positive().optional(),
-  retired: z.boolean().optional(),
+  callBudgetLimit: z.number().default(64),
+  retired: z.boolean().default(false),
   runBudgetRemaining: z.number(),
   usage: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("known"), inputTokens: z.number(), outputTokens: z.number() }),

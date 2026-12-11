@@ -24,8 +24,8 @@ library namespace and never prompts for or resets credentials.
 
 The local launcher still requires `SERVER_HOST=127.0.0.1`, `TRUST_PROXY=0`, distinct
 API/studio ports and `TRUSTED_ORIGINS` matching the API origin. Hosted startup retains
-its separate canonical HTTPS-origin constraints. Legacy `AUTH_BASE_URL` and
-`AUTH_SECRET` settings are ignored by application access configuration.
+its separate canonical HTTPS-origin constraints. Old authentication settings do not
+control library access or authorize a provider. New inference requires local managed ChatGPT.
 
 ## Existing and fresh data
 

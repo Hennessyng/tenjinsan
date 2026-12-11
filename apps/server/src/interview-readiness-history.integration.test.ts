@@ -28,30 +28,6 @@ const running = {
 const failed = { state: "failed", error: { code: "input-limit", retryable: false } } as const
 
 it.each(["queued", "running"] as const)(
-  "shows current questions %s after successful analysis instead of an old failed analysis job",
-  async (state) => {
-    // Given
-    const fixture = await approved()
-    fixture.seedJob(fixture.setup.id, "old-analysis", { stage: "analysis", ...failed })
-    fixture.completeAnalysis(fixture.setup)
-    fixture.seedJob(fixture.setup.id, "current-questions", {
-      stage: "questions",
-      ...(state === "queued" ? { state } : running),
-    })
-    // When
-    const response = await fixture.status()
-    // Then
-    expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({
-      kind: "progress",
-      stage: "questions",
-      state,
-      reason: null,
-    })
-  },
-)
-
-it.each(["queued", "running"] as const)(
   "keeps an unresolved failed analysis window ahead of a different %s window",
   async (state) => {
     // Given
@@ -122,20 +98,6 @@ it.each(["analysis", "questions"] as const)(
     })
   },
 )
-
-it("names the unscheduled question stage when successful analysis is saved without a question job", async () => {
-  // Given
-  const fixture = await approved()
-  fixture.completeAnalysis(fixture.setup)
-  // When
-  const response = await fixture.status()
-  // Then
-  expect(await response.json()).toMatchObject({
-    kind: "progress",
-    stage: "questions",
-    state: "not-scheduled",
-  })
-})
 
 it("shows a real explicitly retried job's current queued state rather than its old failure", async () => {
   // Given

@@ -1,27 +1,19 @@
-import { rmSync } from "node:fs"
 import { NormalizationRevision } from "@reading-studio/contracts"
-import {
-  authorizeSource,
-  inputCoverage,
-  ProviderAdapter,
-  ProviderRunner,
-  sourceInput,
-} from "@reading-studio/providers"
+import { authorizeSource, inputCoverage, sourceInput } from "@reading-studio/providers"
 import { completeGraphFixtures } from "@reading-studio/storage/test-support"
-import { afterEach, expect, it } from "vitest"
-import { z } from "zod"
-import { seedActiveJob } from "./fixtures.ts"
-import { protocolOutput, providerWire } from "./providers-wire.ts"
+import { afterEach, expect, it, vi } from "vitest"
+import { managedProviderFixture, providerStage } from "./managed-provider-fixture.ts"
+import { managedWorkflowFixture } from "./managed-workflow-fixture.ts"
 
-const fixtures: ReturnType<typeof seedActiveJob>[] = []
-afterEach(() => {
-  for (const fixture of fixtures.splice(0)) {
-    fixture.storage.close()
-    rmSync(fixture.directory, { recursive: true, force: true })
-  }
+const fixtures: Awaited<ReturnType<typeof managedProviderFixture>>[] = []
+afterEach(async () => {
+  for (const fixture of fixtures.splice(0)) await fixture.close()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
 })
-function fixture(text = "Early", partial = false) {
-  const document = NormalizationRevision.parse({
+function sourceDocument(text: string, partial: boolean) {
+  return NormalizationRevision.parse({
     ...completeGraphFixtures().normalization,
     coverage: partial ? "partial" : "complete",
     omissions: partial ? [{ path: "pdf/page-2", reason: "no-selectable-text" }] : [],
@@ -40,135 +32,145 @@ function fixture(text = "Early", partial = false) {
       },
     ],
   })
-  const result = seedActiveJob({ provider: "anthropic", model: "claude-sonnet-4-6", document })
-  fixtures.push(result)
-  const job = result.storage.execution.claimNextJob({
-    token: "source-accounting",
-    now: "2026-01-01T00:00:00Z",
-    expiresAt: "2026-01-01T01:00:00Z",
-  })
-  if (job?.state !== "running") throw new TypeError("Missing claimed job")
-  return { ...result, job }
+}
+async function fixture(text = "Early", partial = false) {
+  const document = sourceDocument(text, partial)
+  const flow = await managedProviderFixture({}, document)
+  fixtures.push(flow)
+  return { ...flow, job: flow.claim(), document }
 }
 
 it("sends every reviewed range with page locations and records transmission separately from processing", async () => {
   // Given
-  const { storage, job } = fixture("Early middle", true)
-  const wire = await providerWire([protocolOutput("anthropic")])
-  const runner = new ProviderRunner({
-    storage,
-    installationId: "installation-1",
-    ownerId: "owner-1",
-    clock: () => new Date("2026-01-01T00:00:01Z"),
-    adapters: {
-      anthropic: new ProviderAdapter({
-        provider: "anthropic",
-        apiKey: "fixture",
-        baseURL: wire.baseURL,
-      }),
-    },
-  })
-  try {
-    // When
-    const result = await runner.execute(job, {
-      schema: z.strictObject({ answer: z.string() }),
-      instruction: "fixture",
-    })
-    // Then
-    expect(result.state).toBe("completed")
-    const request = z
-      .object({
-        messages: z.array(
-          z.object({ content: z.array(z.object({ type: z.string(), text: z.string() })) }),
-        ),
-      })
-      .parse(wire.requests[0])
-    const text = request.messages[0]?.content[0]?.text ?? ""
-    expect(JSON.parse(text.slice(text.lastIndexOf("\n") + 1))).toMatchObject([
-      {
-        text: "Early middle",
-        resourcePath: "pdf/page-1",
-        start: 0,
-        end: 12,
-        locator: { kind: "pdf", page: 1 },
-      },
-      {
-        text: "Final",
-        resourcePath: "pdf/page-3",
-        start: 0,
-        end: 5,
-        locator: { kind: "pdf", page: 3 },
-      },
-    ])
-    const attempt = storage.execution.listAttempts(job.runId)[0]
-    if (!attempt) throw new TypeError("Missing attempt")
-    const receipt = storage.execution.getAttemptReceipt(attempt.id)
-    expect(receipt && JSON.parse(new TextDecoder().decode(receipt))).toMatchObject({
-      inputCoverage: {
-        extraction: "partial",
-        transmission: "reviewed-scope",
-        processing: "not-established",
-        omissions: [{ path: "pdf/page-2", reason: "no-selectable-text" }],
-        ranges: [
-          { blockId: "early", start: 0, end: 12 },
-          { blockId: "final", start: 0, end: 5 },
-        ],
-      },
-    })
-  } finally {
-    await wire.close()
-  }
-})
-
-it("refuses an oversized reviewed scope before sending anything rather than slicing it", async () => {
-  // Given
-  const { storage, job } = fixture("x".repeat(40_000))
-  const wire = await providerWire([protocolOutput("anthropic")])
-  const runner = new ProviderRunner({
-    storage,
-    installationId: "installation-1",
-    ownerId: "owner-1",
-    clock: () => new Date("2026-01-01T00:00:01Z"),
-    adapters: {
-      anthropic: new ProviderAdapter({
-        provider: "anthropic",
-        apiKey: "fixture",
-        baseURL: wire.baseURL,
-      }),
-    },
-  })
-  try {
-    // When
-    const result = await runner.execute(job, {
-      schema: z.strictObject({ answer: z.string() }),
-      instruction: "fixture",
-    })
-    // Then
-    expect(result).toMatchObject({ state: "failed", error: { code: "input-limit" } })
-    expect(wire.requests).toEqual([])
-    expect(storage.execution.listAttempts(job.runId)).toEqual([])
-  } finally {
-    await wire.close()
-  }
-})
-
-it("accounts for every untransmitted range when a stage requests a narrow source window", () => {
-  // Given
-  const { storage, job } = fixture("Early middle")
-  const { blocks, normalization } = authorizeSource(
-    { storage, installationId: "installation-1", ownerId: "owner-1" },
-    job,
-  )
-  const sent = sourceInput(blocks, { blockId: "early", start: 2, end: 5 })
+  const flow = await fixture("Early middle", true)
+  await flow.respond({ answer: "synthetic" })
   // When
-  const coverage = inputCoverage({ normalization, approved: blocks, sent, prompt: "synthetic" })
+  const result = await flow.runner.execute(flow.job, providerStage)
   // Then
-  expect(coverage).toMatchObject({
-    transmission: "window-only",
-    untransmittedRanges: [
-      { resourcePath: "pdf/page-1", blockId: "early", start: 0, end: 2 },
-      { resourcePath: "pdf/page-1", blockId: "early", start: 5, end: 12 },
-      { resourcePath: "pdf/page-3", blockId: "final", start: 0, end: 5 },
-    ],
+  expect(result.state).toBe("completed")
+  const requests = await flow.requests()
+  expect(requests).toHaveLength(1)
+  const text = requests[0]?.input[0]?.text ?? ""
+  expect(JSON.parse(text.slice(text.lastIndexOf("\n") + 1))).toMatchObject([
+    {
+      text: "Early middle",
+      resourcePath: "pdf/page-1",
+      start: 0,
+      end: 12,
+      locator: { kind: "pdf", page: 1 },
+    },
+    {
+      text: "Final",
+      resourcePath: "pdf/page-3",
+      start: 0,
+      end: 5,
+      locator: { kind: "pdf", page: 3 },
+    },
+  ])
+  const attempt = flow.storage.execution.listAttempts(flow.job.runId)[0]
+  if (!attempt) throw new TypeError("Missing actual managed receipt")
+  const receipt = flow.storage.execution.getAttemptReceipt(attempt.id)
+  expect(receipt && JSON.parse(new TextDecoder().decode(receipt))).toMatchObject({
+    inputCoverage: {
+      extraction: "partial",
+      transmission: "reviewed-scope",
+      processing: "not-established",
+      omissions: [{ path: "pdf/page-2", reason: "no-selectable-text" }],
+      ranges: [
+        { blockId: "early", start: 0, end: 12 },
+        { blockId: "final", start: 0, end: 5 },
+      ],
+    },
   })
+  expect(flow.network).not.toHaveBeenCalled()
 })
+
+it.each([
+  { name: "escaped ASCII", text: "\\".repeat(40000) },
+  { name: "UTF-8", text: "早🧭".repeat(7000) },
+])(
+  "accounts for $name reviewed input under the room policy without slicing source",
+  async ({ name, text }) => {
+    const document = sourceDocument(text, false)
+    const flow = await managedWorkflowFixture({ document, allowSendRefusal: true })
+    try {
+      if (name === "UTF-8") {
+        expect(text.length).toBeLessThan(32000)
+        expect(Buffer.byteLength(text, "utf8")).toBeGreaterThan(32000)
+      }
+      const before = flow.storage.sources.getNormalization(document.id)
+      if (name === "UTF-8") {
+        expect(flow.sent.status).toBe(200)
+        expect(flow.storage.sources.getGrant(flow.grantId)?.kind).toBe("active")
+        const plan = flow.storage.sources.getSetup(flow.setupId)?.analysis.processing?.plan
+        if (!plan || !before) throw new TypeError("Missing complete signed source plan")
+        const ranges = plan.flatMap((part) => part.ranges)
+        for (const resource of before.resources)
+          if (resource.status === "included")
+            for (const block of resource.blocks) {
+              expect(
+                ranges
+                  .filter(
+                    (range) => range.resourcePath === resource.path && range.blockId === block.id,
+                  )
+                  .map((range) => block.text.slice(range.start, range.end))
+                  .join(""),
+              ).toBe(block.text)
+            }
+        expect(flow.storage.counts().jobs).toBeGreaterThan(1)
+      } else {
+        expect(flow.sent.status).toBe(422)
+        expect(await flow.sent.json()).toMatchObject({
+          error: "scope-limit",
+          coverage: { reason: "attempt-budget-limit", transmission: "not-sent" },
+        })
+        const review = await flow.app.request(
+          `http://127.0.0.1:8787/api/study-setup/${flow.normalizationId}/${flow.setupId}`,
+        )
+        expect(await review.json()).toMatchObject({
+          preparation: { state: "blocked", reason: "attempt-budget-limit" },
+        })
+        expect(flow.storage.counts()).toMatchObject({ grants: 0, jobs: 0, attempts: 0 })
+      }
+      expect(await flow.requests()).toEqual([])
+      expect(flow.storage.counts().attempts).toBe(0)
+      expect(flow.storage.sources.getNormalization(document.id)).toEqual(before)
+      expect(flow.network).not.toHaveBeenCalled()
+    } finally {
+      await flow.close()
+    }
+  },
+)
+
+it.each([
+  { text: "Early middle", start: 2, end: 5, length: 12, slice: "rly" },
+  { text: "早🧭後", start: 1, end: 3, length: 4, slice: "🧭" },
+])(
+  "accounts for every untransmitted UTF-16 range in $text",
+  async ({ text, start, end, length, slice }) => {
+    const flow = await fixture(text)
+    const { blocks, normalization } = authorizeSource(flow.authority, flow.job)
+    const sent = sourceInput(blocks, { blockId: "early", start, end })
+    expect(sent[0]?.text).toBe(slice)
+    expect(sent[0]?.text.isWellFormed()).toBe(true)
+    const coverage = inputCoverage({ normalization, approved: blocks, sent, prompt: "synthetic" })
+    expect(coverage).toMatchObject({
+      transmission: "window-only",
+      untransmittedRanges: [
+        { resourcePath: "pdf/page-1", blockId: "early", start: 0, end: start },
+        { resourcePath: "pdf/page-1", blockId: "early", start: end, end: length },
+        { resourcePath: "pdf/page-3", blockId: "final", start: 0, end: 5 },
+      ],
+    })
+    if (!coverage.untransmittedRanges)
+      throw new TypeError("Missing required unsent range inventory")
+    expect(
+      [...coverage.ranges, ...coverage.untransmittedRanges].reduce(
+        (sum, range) => sum + range.end - range.start,
+        0,
+      ),
+    ).toBe(length + 5)
+    expect(await flow.requests()).toEqual([])
+    expect(flow.network).not.toHaveBeenCalled()
+  },
+)

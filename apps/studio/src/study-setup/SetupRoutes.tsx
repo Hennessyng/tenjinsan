@@ -1,9 +1,10 @@
 import { setupDecisionHeading, setupProgressUrl } from "@reading-studio/contracts/setup-progress"
 import type { SourcePreparationFailure } from "@reading-studio/contracts/source"
 import type { ReactElement } from "react"
-import { useEffect, useRef, useState } from "react"
+import { useContext, useEffect, useRef, useState } from "react"
 import type { z } from "zod"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
+import { ExplicitLibraryStudy } from "../library/client.ts"
 import { captureEditSave, requestDeparture } from "../library/useUnsavedEdits.ts"
 import {
   SourcePreparationError,
@@ -56,14 +57,33 @@ function assertNever(value: never): never {
 }
 
 export function SetupRoutes(): ReactElement {
-  const { t, locale } = useLanguage()
+  const { t } = useLanguage()
   const [, , revision, , setupId] = window.location.pathname.split("/")
   const base = `/api/study-setup/${encodeURIComponent(revision ?? "")}`
+  const selected = useContext(ExplicitLibraryStudy)
+  const supplied = new URLSearchParams(location.search)
+  const query = new URLSearchParams()
+  if (supplied.has("studyId") || supplied.has("editionId")) {
+    for (const key of ["studyId", "editionId"])
+      for (const value of supplied.getAll(key)) query.append(key, value)
+  } else if (selected !== undefined) {
+    query.set("studyId", selected?.id ?? "")
+    query.set("editionId", selected?.editionId ?? "")
+  }
+  const validSelection =
+    selected === undefined ||
+    (selected?.normalizations.includes(revision ?? "") === true &&
+      query.getAll("studyId").length === 1 &&
+      query.get("studyId") === selected.id &&
+      query.getAll("editionId").length === 1 &&
+      query.get("editionId") === selected.editionId)
+  const withStudy = (path: string) => (query.size ? `${path}?${query}` : path)
+  const endpoint = withStudy(setupId ? `${base}/${encodeURIComponent(setupId)}` : base)
+  const sourceSetup = withStudy(`/sources/${revision}/setup`)
   const [page, setPage] = useState<Page>({ kind: "loading" })
   const [busy, setBusy] = useState(false)
   const deciding = useRef(false)
   const [message, setMessage] = useState("")
-  const [connectionRecovery, setConnectionRecovery] = useState(false)
   const [refusal, setRefusal] = useState<SourcePreparationFailure | null>(null)
   const alert = useRef<HTMLParagraphElement>(null)
   const result = useRef<HTMLHeadingElement>(null)
@@ -76,7 +96,6 @@ export function SetupRoutes(): ReactElement {
   }, [resultReady])
   useEffect(() => {
     const controller = new AbortController()
-    const endpoint = setupId ? `${base}/${encodeURIComponent(setupId)}` : base
     const load = setupId
       ? sourceRequest(endpoint, SetupReviewResponse, controller.signal).then((value) =>
           reviewedPage(value, setupId ?? ""),
@@ -84,21 +103,35 @@ export function SetupRoutes(): ReactElement {
       : sourceRequest(endpoint, SetupChoices, controller.signal).then(
           (value) => ({ kind: "choices", value }) as const,
         )
-    load.then(setPage, (error: unknown) => {
-      if (controller.signal.aborted) return
-      setPage({ kind: "error", status: error instanceof SourceRequestError ? error.status : 500 })
-    })
+    load.then(
+      (value) => {
+        if (!controller.signal.aborted) setPage(value)
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return
+        setPage({ kind: "error", status: error instanceof SourceRequestError ? error.status : 500 })
+      },
+    )
     return () => controller.abort()
-  }, [base, setupId])
+  }, [endpoint, setupId])
   async function create(selection: SetupSelection): Promise<void> {
+    if (
+      !validSelection ||
+      (selected &&
+        page.kind === "choices" &&
+        selected.editionId !== page.value.normalization.editionId)
+    ) {
+      setMessage(t("room.missing.chooseStudy"))
+      return
+    }
     const committed = captureEditSave()
     setBusy(true)
     setMessage("")
     try {
-      const created = await sourceCommand(base, selection, SetupCreated)
+      const created = await sourceCommand(withStudy(base), selection, SetupCreated)
       committed()
       requestDeparture(() =>
-        window.location.assign(`/sources/${revision}/setup/${created.setupId}`),
+        window.location.assign(withStudy(`/sources/${revision}/setup/${created.setupId}`)),
       )
     } catch (error) {
       setMessage(
@@ -110,19 +143,18 @@ export function SetupRoutes(): ReactElement {
     }
   }
   async function decide(decision: "send" | "resume" | "revise" | "cancel"): Promise<void> {
+    if (!validSelection) {
+      setMessage(t("room.missing.chooseStudy"))
+      return
+    }
     if (deciding.current) return
     deciding.current = true
     setBusy(true)
     setMessage("")
-    setConnectionRecovery(false)
     setRefusal(null)
     try {
-      const result = await sourceCommand(
-        `${base}/${encodeURIComponent(setupId ?? "")}`,
-        { decision },
-        SetupDecision,
-      )
-      if (result.decision === "revise") window.location.assign(`/sources/${revision}/setup`)
+      const result = await sourceCommand(endpoint, { decision }, SetupDecision)
+      if (result.decision === "revise") window.location.assign(sourceSetup)
       else if (result.decision === "send") setPage(reviewedPage(result, setupId ?? ""))
       else setPage({ kind: "result", decision: "cancel" })
     } catch (error) {
@@ -133,27 +165,22 @@ export function SetupRoutes(): ReactElement {
       if (decision === "send" || decision === "resume") {
         try {
           const persisted = await sourceRequest(
-            `${base}/${encodeURIComponent(setupId ?? "")}`,
+            endpoint,
             SetupReviewResponse,
             AbortSignal.timeout(15000),
           )
-          if ("decision" in persisted) {
-            setPage(reviewedPage(persisted, setupId ?? ""))
-            return
-          }
+          setPage(reviewedPage(persisted, setupId ?? ""))
+          if ("decision" in persisted) return
         } catch (readError) {
           if (!(readError instanceof Error)) throw readError
         }
       }
-      if (error instanceof SourceRequestError && error.refusal) {
-        setConnectionRecovery(true)
-        setMessage(t(`setup.refusal.${error.refusal}`))
-        return
-      }
       setMessage(
-        error instanceof SourceRequestError && error.status === 409
-          ? t("setup.stale")
-          : t("setup.decisionError"),
+        error instanceof SourceRequestError && error.refusal !== null
+          ? t("setup.schedulingBlocked", { code: error.refusal })
+          : error instanceof SourceRequestError && error.status === 409
+            ? t("setup.stale")
+            : t("setup.decisionError"),
       )
     } finally {
       deciding.current = false
@@ -169,13 +196,6 @@ export function SetupRoutes(): ReactElement {
             {message}
           </p>
         )}
-        {connectionRecovery && (
-          <p>
-            <a href={`/sources/${revision}/setup?lang=${locale}`}>
-              {t("setup.refusal.connections")}
-            </a>
-          </p>
-        )}
         {page.kind === "loading" && (
           <p className="workspace-loading" role="status">
             {t("setup.loading")}
@@ -184,8 +204,8 @@ export function SetupRoutes(): ReactElement {
         {page.kind === "error" && (
           <section className="setup workspace-error">
             <h1>{t("setup.unavailable")}</h1>
-            <p>{t("setup.stale")}</p>
-            <a href={`/sources/${revision}/setup`}>{t("setup.back")}</a>
+            <p>{selected === null ? t("room.missing.chooseStudy") : t("setup.stale")}</p>
+            <a href={sourceSetup}>{t("setup.back")}</a>
           </section>
         )}
         {page.kind === "choices" && (
@@ -207,7 +227,7 @@ export function SetupRoutes(): ReactElement {
               <p>{t("setup.cancelledNote")}</p>
             )}
             <p>
-              <a href={`/sources/${revision}/setup`}>{t("setup.back")}</a>
+              <a href={sourceSetup}>{t("setup.back")}</a>
             </p>
           </section>
         )}

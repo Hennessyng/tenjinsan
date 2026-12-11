@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { openStorage } from "@reading-studio/storage"
-import { FixtureDatabase as Database } from "@reading-studio/storage/test-support"
+import Database from "better-sqlite3"
 import { expect, it } from "vitest"
 import { durableConsentFixture } from "./full-book-durable-fixture.ts"
 

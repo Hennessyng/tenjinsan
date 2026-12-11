@@ -1,11 +1,12 @@
 import { defaultSettings } from "@reading-studio/providers"
 import { afterEach, beforeEach, expect, test } from "vitest"
+import { managedServerChoice } from "./testing/managed-server-session.ts"
 import { sourceViewerFixture } from "./testing/source-viewer-fixture.ts"
 
 let fixture: Awaited<ReturnType<typeof sourceViewerFixture>>
 let cookie: string
 beforeEach(async () => {
-  fixture = await sourceViewerFixture({ providerAvailable: false })
+  fixture = await sourceViewerFixture({ managedChatGPT: true })
   fixture.storage.sources.appendSetup({
     parentRevisionId: null,
     record: {
@@ -61,7 +62,7 @@ function submit(fields: Readonly<Record<string, string>>) {
   })
 }
 
-test("creates a revision without consent when a native provider form is submitted", async () => {
+test("redirects a legacy native provider form to explicit managed Setup review without consent transfer", async () => {
   // Given / When
   const response = await submit({
     action: "provider",
@@ -70,19 +71,37 @@ test("creates a revision without consent when a native provider form is submitte
   })
   // Then
   expect(response.status).toBe(303)
-  expect(response.headers.get("location")).toBe("/revisions/study-fixture?lang=en")
+  const review = "/sources/revision-fixture/setup?studyId=study-fixture&editionId=edition-fixture"
+  expect(response.headers.get("location")).toBe(review)
+  expect(fixture.storage.sources.getLatestSetup("study-fixture")?.id).toBe("setup-ui")
+  expect(fixture.storage.counts()).toMatchObject({ setups: 1, grants: 0 })
+  const drafted = await fetch(`${fixture.origin}${review}`, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      cookie,
+      origin: fixture.origin,
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams(managedServerChoice),
+  })
+  expect(drafted.status).toBe(303)
   expect(fixture.storage.sources.getLatestSetup("study-fixture")?.analysis.provider).toBe(
-    "anthropic",
+    "chatgpt-subscription",
   )
   expect(fixture.storage.sources.getSetup("setup-ui")?.analysis.provider).toBe("openai")
   expect(fixture.storage.counts().grants).toBe(0)
 })
 
-test("rejects forged consent when the selected provider lacks a server credential", async () => {
+test("redirects forged historical consent to re-review without creating a grant", async () => {
   // Given / When
   const response = await submit({ action: "consent", expectedSetupRevisionId: "setup-ui" })
   // Then
-  expect(response.status).toBe(503)
+  expect(response.status).toBe(303)
+  expect(response.headers.get("location")).toBe(
+    "/sources/revision-fixture/setup?studyId=study-fixture&editionId=edition-fixture",
+  )
+  expect(fixture.storage.sources.getLatestSetup("study-fixture")?.id).toBe("setup-ui")
   expect(fixture.storage.counts().grants).toBe(0)
 })
 

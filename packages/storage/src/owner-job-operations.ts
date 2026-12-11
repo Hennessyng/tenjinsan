@@ -47,6 +47,7 @@ export class OwnerJobOperations {
     return this.context.sqlite
       .transaction(() => {
         const job = this.execution.getJob(decision.jobId)
+        if (job) this.context.liveStudyGuard.assertActive(job.setupRevisionId)
         const setup = job && this.sources.getSetup(job.setupRevisionId)
         if (
           !job ||

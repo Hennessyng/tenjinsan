@@ -8,6 +8,7 @@ import {
 import { ProviderReceipt } from "@reading-studio/providers"
 import type { Storage } from "@reading-studio/storage"
 import { z } from "zod"
+import { jobReviewUrl } from "./job-inference-review.ts"
 import { sourceSemanticSupport } from "./job-source-support.ts"
 
 const Usage = z.discriminatedUnion("kind", [
@@ -55,6 +56,7 @@ export const OwnerJobs = z.strictObject({
 })
 
 const safeFailures = new Set([
+  "route-re-review-required",
   "rate-limited",
   "unavailable",
   "rejected",
@@ -69,13 +71,21 @@ const safeFailures = new Set([
   "subscription-connection-changed",
   "bank-incompatible",
   "question-revision-conflict",
-  "route-re-review-required",
   "capacity-unknown",
   "capacity-limit",
   "attempt-budget-limit",
   "analysis-incomplete",
   "unsupported-version",
 ])
+
+function receiptJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    throw error
+  }
+}
 
 export function projectOwnerJobs(storage: Storage, ownerId: string, setupId?: string) {
   const installationId = storage.sources.getInstallation(ownerId)
@@ -114,6 +124,7 @@ function projectOwnerJob(storage: Storage, job: Job, setupCalls: number) {
   const pause = storage.execution.providerPause(job.id)
   const setup = storage.sources.getSetup(job.setupRevisionId)
   if (!setup) throw new TypeError("Job setup missing")
+  const reviewUrl = jobReviewUrl(setup)
   const run = storage.execution.getRun(job.runId)
   if (!run) throw new TypeError("Job run missing")
   const attempts = storage.execution.listAttempts(job.runId)
@@ -196,19 +207,23 @@ function projectOwnerJob(storage: Storage, job: Job, setupCalls: number) {
     reason: job.state === "paused" ? job.reason : null,
     trace_id: pause?.trace_id ?? null,
     explanation:
-      job.provider === "openai"
-        ? "Historical direct-OpenAI work is read-only and cannot be dispatched or retried. Create a new setup and grant for another provider."
-        : pause
-          ? pause.code === "output-limit"
-            ? "Reply exceeded the studio output-token cap. No automatic replay."
-            : "Provider access was rejected or its route or usage limit is unavailable. Check your connection before approving new work. No automatic replay or provider switch."
-          : null,
+      shared?.retired || shared?.kind === "restored"
+        ? "This target is retired or restored and cannot send, dispatch or retry. Historical consent and spent calls are retained."
+        : job.provider === "openai"
+          ? "Historical direct-OpenAI work is read-only and cannot be dispatched or retried. Create a new setup and grant for another provider."
+          : reviewUrl
+            ? `This provider route requires re-review at ${reviewUrl}. Historical consent and spent calls are retained; no automatic retry or provider switch.`
+            : pause
+              ? pause.code === "output-limit"
+                ? "Reply exceeded the studio output-token cap. No automatic replay."
+                : "Provider access was rejected or its route or usage limit is unavailable. Check your connection before approving new work. No automatic replay or provider switch."
+              : null,
     checkpoint: job.checkpoint !== null,
     section: section ? { index: sectionIndex, id: section.id } : null,
     cancellationRequested: job.cancellationRequested,
     attempts: attempts.length,
     retryRemaining,
-    callBudgetRemaining: shared ? shared.remaining : Math.max(0, 64 - setupCalls),
+    callBudgetRemaining: shared?.remaining ?? Math.max(0, 64 - setupCalls),
     callBudgetLimit: shared?.limit ?? 64,
     retired: shared?.retired === true || shared?.kind === "restored",
     runBudgetRemaining: Math.max(0, run.budget.maxCalls - run.reservedCalls),
@@ -220,6 +235,9 @@ function projectOwnerJob(storage: Storage, job: Job, setupCalls: number) {
           : "provider-failure"
         : null,
     canRetry:
+      reviewUrl === null &&
+      !shared?.retired &&
+      shared?.kind !== "restored" &&
       job.provider !== "openai" &&
       job.state === "failed" &&
       job.error.retryable &&
@@ -227,21 +245,11 @@ function projectOwnerJob(storage: Storage, job: Job, setupCalls: number) {
       last?.state === "response-received" &&
       !last.retryApproved &&
       run.state === "running" &&
-      (shared
-        ? shared.remaining > 0 && !shared.retired && shared.kind !== "restored"
-        : setupCalls < 64) &&
+      (shared ? shared.remaining > 0 : setupCalls < 64) &&
       run.reservedCalls < run.budget.maxCalls,
     unknownAttemptId: job.provider === "openai" ? null : (unknown?.id ?? null),
     provider: job.provider,
     model: job.model,
     ...(coverage.length ? { inputCoverage: coverage } : {}),
-  }
-}
-function receiptJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch (error) {
-    if (error instanceof SyntaxError) return null
-    throw error
   }
 }

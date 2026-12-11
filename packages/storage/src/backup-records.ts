@@ -150,6 +150,17 @@ export function validatePayload(payload: Payload): void {
     payload.tables.some((table) => !expected.some((item) => item.name === table.name))
   )
     throw new BackupError("incomplete or duplicate table manifest")
+  const guards = payload.tables.find((entry) => entry.name === "live_study_guards")?.rows ?? []
+  const members =
+    payload.tables.find((entry) => entry.name === "live_study_budget_members")?.rows ?? []
+  const budgets = payload.tables.find((entry) => entry.name === "live_study_budgets")?.rows ?? []
+  for (const guard of guards) {
+    const member = members.find((row) => row["authorization_id"] === guard["authorization_id"])
+    if (!member || !budgets.some((row) => row["id"] === member["budget_id"]))
+      throw new BackupError(
+        "guarded spend requires a preserved shared ledger; standalone guard backup is blocked",
+      )
+  }
   for (const entry of payload.tables) {
     const table = tableNamed(entry.name)
     if (table.historical && entry.rows.length)

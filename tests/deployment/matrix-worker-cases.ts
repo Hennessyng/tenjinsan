@@ -1,19 +1,44 @@
-import { type APIResponse, expect } from "@playwright/test"
+import { expect } from "@playwright/test"
 import { z } from "zod"
 import type { MatrixDeployment } from "./matrix-driver.ts"
 import { recordCase } from "./matrix-evidence.ts"
+import type {
+  MatrixCaseSurface,
+  MatrixCreateSetup,
+  MatrixResponse,
+} from "./matrix-inference-boundary.ts"
+import { blockedMatrixCase, MatrixInferenceBlocked } from "./matrix-inference-boundary.ts"
 import { until } from "./matrix-provider-failures.ts"
 
-type CreateSetup = (provider: "openrouter" | "anthropic") => Promise<string>
-type Post = (path: string, data: object) => Promise<APIResponse>
+type CreateSetup = MatrixCreateSetup
+type Post = (path: string, data: object) => Promise<MatrixResponse>
+type WorkerSurface = MatrixCaseSurface &
+  Pick<
+    MatrixDeployment,
+    "heldCount" | "restartWorker" | "releaseHeld" | "rememberLease" | "rejectStaleCommit"
+  >
 
 export async function runAcceptedCrashCase(
-  deployment: MatrixDeployment,
+  deployment: WorkerSurface,
   createSetup: CreateSetup,
   post: Post,
 ) {
+  const before = await deployment.snapshot()
+  const callsBefore = await deployment.wireCount()
   await deployment.fault("hold")
-  const setupId = await createSetup("openrouter")
+  let setupId: string
+  try {
+    setupId = await createSetup(deployment.inferenceProvider ?? "openrouter")
+  } catch (error) {
+    if (!(error instanceof MatrixInferenceBlocked)) throw error
+    return blockedMatrixCase({
+      deployment,
+      before,
+      calls: callsBefore,
+      error,
+      name: "accepted-crash",
+    })
+  }
   const dispatched = await until(async () => {
     const snapshot = await deployment.snapshot(setupId)
     return (
@@ -79,12 +104,26 @@ export async function runAcceptedCrashCase(
 }
 
 export async function runCancelledStaleCase(
-  deployment: MatrixDeployment,
+  deployment: WorkerSurface,
   createSetup: CreateSetup,
   post: Post,
 ) {
+  const before = await deployment.snapshot()
+  const callsBefore = await deployment.wireCount()
   await deployment.fault("hold")
-  const staleSetupId = await createSetup("openrouter")
+  let staleSetupId: string
+  try {
+    staleSetupId = await createSetup(deployment.inferenceProvider ?? "openrouter")
+  } catch (error) {
+    if (!(error instanceof MatrixInferenceBlocked)) throw error
+    return blockedMatrixCase({
+      deployment,
+      before,
+      calls: callsBefore,
+      error,
+      name: "cancelled-stale-revision",
+    })
+  }
   const running = await until(async () => {
     const snapshot = await deployment.snapshot(staleSetupId)
     return (
@@ -105,7 +144,7 @@ export async function runCancelledStaleCase(
   })
   expect(acknowledged.status()).toBe(200)
   await deployment.fault("normal")
-  const currentSetupId = await createSetup("anthropic")
+  const currentSetupId = await createSetup(deployment.inferenceProvider ?? "anthropic")
   expect(currentSetupId).not.toBe(staleSetupId)
   await deployment.releaseHeld()
   const cancelled = await until(async () => {

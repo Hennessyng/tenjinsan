@@ -160,10 +160,6 @@ export class SubscriptionToolRpc {
       this.events.off("notification", listener)
     }
   }
-  request(method: string, params: unknown, timeoutMs = 30000): Promise<unknown> {
-    if (this.stopped) return Promise.reject(this.failure ?? new SubscriptionRpcFault("stopped"))
-    return this.requestPrepared(this.prepareRequest(method, params), timeoutMs)
-  }
   boundOutputBytes(maxBytes: number): () => void {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new SubscriptionRpcFault("raw-bound")
     let seen = 0
@@ -175,6 +171,10 @@ export class SubscriptionToolRpc {
     return () => {
       this.process.stdout?.off("data", check)
     }
+  }
+  request(method: string, params: unknown, timeoutMs = 30000): Promise<unknown> {
+    if (this.stopped) return Promise.reject(this.failure ?? new SubscriptionRpcFault("stopped"))
+    return this.requestPrepared(this.prepareRequest(method, params), timeoutMs)
   }
   prepareRequest(method: string, params: unknown, binding: string | null = null): PreparedRpcFrame {
     if (this.stopped) throw this.failure ?? new SubscriptionRpcFault("stopped")

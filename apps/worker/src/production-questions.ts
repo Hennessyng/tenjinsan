@@ -5,14 +5,12 @@ import {
   QuestionsHandoffError,
   questionBankStatus,
 } from "@reading-studio/generation/queue-questions"
-
-export { queueQuestions } from "@reading-studio/generation/queue-questions"
-
 import { ProviderError, ProviderReceipt, type StructuredStage } from "@reading-studio/providers"
 import { ImmutableRecordError, type Storage } from "@reading-studio/storage"
 import { persistedQuestionIdentity } from "./persisted-question-identity.ts"
 import { questionStageContract } from "./question-stage-contract.ts"
 
+export { queueQuestions } from "@reading-studio/generation/queue-questions"
 export function questionsStage(storage: Storage, job: Job): StructuredStage {
   return questionStageContract(storage, job).request
 }
@@ -56,11 +54,7 @@ export function saveQuestions(storage: Storage, job: Job): void {
   const receipt = ProviderReceipt.parse(JSON.parse(new TextDecoder().decode(body)))
   if (receipt.kind !== "output") throw new TypeError("Questions output unavailable")
   const output = questionStageContract(storage, job).parseText(receipt.text)
-  if (
-    setup.analysis.analysisPromptVersion === "whole-book-2" &&
-    !interpretationVerified(storage, job)
-  )
-    return
+  if (!interpretationVerified(storage, job)) return
   const context = {
     revisionId: job.inputRevisionId,
     studyId: setup.studyId,
@@ -132,7 +126,6 @@ export function saveQuestions(storage: Storage, job: Job): void {
     shortlist,
   })
 }
-
 function assertNever(value: never): never {
   throw new TypeError(`Unknown question bank status: ${value}`)
 }

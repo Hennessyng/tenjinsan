@@ -2,21 +2,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { APP_SUMMARY_POLICY } from "@reading-studio/contracts"
-import { BookMapPipeline } from "@reading-studio/generation"
-import {
-  advanceLessonStage,
-  generationStage,
-  saveGenerationStage,
-} from "@reading-studio/generation/provider-stages"
-import {
-  configuredCredential,
-  LocalSubscriptionAdapter,
-  ProviderAdapter,
-  ProviderRunner,
-  preflightSubscription,
-  type VerifiedRouteCapacity,
-} from "@reading-studio/providers"
+import type { VerifiedRouteCapacity } from "@reading-studio/providers"
 import { renderPublicationOutput } from "@reading-studio/server/publication-service"
 import {
   configuredLiveStudyTarget,
@@ -26,7 +12,6 @@ import {
 import { z } from "zod"
 import { runAnalysisEvaluation } from "./analysis-evaluation-runtime.ts"
 import { advanceProductionStage, recoverQuestionHandoffs } from "./production-handoffs.ts"
-import { questionsStage, saveQuestions } from "./production-questions.ts"
 import { resolveProductionStage } from "./production-stage.ts"
 import { WorkerRuntime } from "./runtime.ts"
 
@@ -71,28 +56,6 @@ export async function runProductionWorker(
     runtimeRole: "worker",
     liveStudyTarget,
   })
-  const adapters = {
-    ...(configuredCredential("openrouter")
-      ? {
-          openrouter: new ProviderAdapter({
-            provider: "openrouter",
-            ...(config.STUDIO_PROVIDER_BASE_URL
-              ? { baseURL: config.STUDIO_PROVIDER_BASE_URL }
-              : {}),
-          }),
-        }
-      : {}),
-    ...(configuredCredential("anthropic")
-      ? {
-          anthropic: new ProviderAdapter({
-            provider: "anthropic",
-            ...(config.STUDIO_PROVIDER_BASE_URL
-              ? { baseURL: config.STUDIO_PROVIDER_BASE_URL }
-              : {}),
-          }),
-        }
-      : {}),
-  }
   try {
     if (liveStudyTarget?.purpose) {
       const grant = liveStudyTarget.grantId && storage.sources.getGrant(liveStudyTarget.grantId)
@@ -126,12 +89,6 @@ export async function runProductionWorker(
     if (startupAdmission !== null)
       try {
         recoverQuestionHandoffs(storage, localSubscriptions, capacity)
-        for (const job of storage.execution.listCompletedLessonJobs()) {
-          if (job.provider === "openai") continue
-          const setup = storage.sources.getSetup(job.setupRevisionId)
-          if (setup && storage.sources.getLatestSetup(setup.studyId)?.id === setup.id)
-            advanceLessonStage(storage, job)
-        }
       } finally {
         storage.maintenance.leave(startupAdmission)
       }
@@ -143,13 +100,6 @@ export async function runProductionWorker(
       tokenFactory: randomUUID,
       attemptIdFactory: () => randomUUID(),
       resolveStage: async (job) => {
-        if (
-          job.stage !== "analysis" &&
-          job.stage !== "questions" &&
-          job.stage !== "outline" &&
-          job.stage !== "lesson"
-        )
-          throw new TypeError(`Unsupported persisted stage: ${job.stage}`)
         const authority = {
           storage,
           localSubscriptions,
@@ -157,47 +107,7 @@ export async function runProductionWorker(
           installationId: job.grant.installationId,
           ...(capacity ? { capacity } : {}),
         }
-        const version = storage.sources.getSetup(job.setupRevisionId)?.analysis
-          .analysisPromptVersion
-        if (
-          version === "whole-book-2" ||
-          version === APP_SUMMARY_POLICY.version ||
-          job.promptVersion === APP_SUMMARY_POLICY.version
-        )
-          return resolveProductionStage({ ...authority, clock: () => new Date() }, job)
-        await preflightSubscription(authority, job)
-        return {
-          kind: "structured" as const,
-          runner: new ProviderRunner({
-            ...authority,
-            clock: () => new Date(),
-            adapters: {
-              ...adapters,
-              ...(["chatgpt-subscription", "grok-subscription"].includes(job.provider)
-                ? { [job.provider]: new LocalSubscriptionAdapter(authority, job) }
-                : {}),
-              codex: new ProviderAdapter({
-                provider: "codex",
-                codex: storage.providerConnections.codex(
-                  authority.ownerId,
-                  authority.installationId,
-                ),
-              }),
-            },
-          }),
-          request:
-            job.stage === "analysis"
-              ? new BookMapPipeline(authority).stage(job)
-              : job.stage === "questions"
-                ? {
-                    ...questionsStage(storage, job),
-                    onValidated: () => saveQuestions(storage, job),
-                  }
-                : {
-                    ...generationStage(storage, job),
-                    onValidated: () => saveGenerationStage(storage, job),
-                  },
-        }
+        return resolveProductionStage({ ...authority, clock: () => new Date() }, job)
       },
     })
     while (!signal.aborted) {
@@ -208,26 +118,21 @@ export async function runProductionWorker(
       )
         break
       const result = await worker.runNext()
+      if (
+        liveStudyTarget &&
+        storage.liveStudyGuard.used() >=
+          storage.liveStudyGuard.limit(liveStudyTarget.setupRevisionId)
+      )
+        break
       const postJobAdmission = storage.maintenance.enter()
       if (postJobAdmission !== null)
         try {
-          if (
-            result.kind === "provider" &&
-            result.job.state === "completed" &&
-            result.job.stage === "analysis"
-          ) {
+          if (result.kind === "provider")
             advanceProductionStage(storage, result.job, {
               localSubscriptions,
               ...(capacity ? { capacity } : {}),
             })
-          }
-          if (
-            result.kind === "provider" &&
-            result.job.state === "completed" &&
-            result.job.stage === "lesson"
-          )
-            advanceLessonStage(storage, result.job)
-          const output = storage.publicationOutputs.nextQueued()
+          const output = storage.publicationOutputs.nextQueued(liveStudyTarget?.studyId)
           if (output && !signal.aborted)
             await renderPublicationOutput(
               storage,

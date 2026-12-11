@@ -3,7 +3,7 @@ import { completeGraphFixtures } from "@reading-studio/storage/test-support"
 import { expect, it } from "vitest"
 import { persistedQuestionIdentity } from "../src/persisted-question-identity.ts"
 
-it("scopes persisted identities to study, setup, analysis, context and slot", () => {
+it("scopes identities to study, setup, analysis, context and slot, not model IDs or a new attempt", () => {
   // Given
   const setup = StudySetupRevision.parse(completeGraphFixtures("openrouter").setup)
   const input = {

@@ -33,9 +33,10 @@ it("renders Japanese revision decisions without submitting them on display", asy
         analysis: null,
         grant: null,
       },
-      available: false,
+      available: true,
       canEdit: true,
-      choices: [],
+      choices: [{ provider: "anthropic", model: "legacy-model", label: "Legacy API" }],
+      reviewUrl: "/sources/normalization-1/setup",
     }),
   )
   vi.stubGlobal("fetch", request)
@@ -49,7 +50,11 @@ it("renders Japanese revision decisions without submitting them on display", asy
   expect(await screen.findByRole("heading", { name: "読書の版" })).toBeDefined()
   expect(screen.getByRole("button", { name: "別の視点に分岐" })).toBeDefined()
   expect(screen.getByRole("heading", { name: "設定の履歴" })).toBeDefined()
-  expect(screen.getByRole("button", { name: "送信を許可" })).toHaveProperty("disabled", true)
+  expect(screen.queryByRole("button", { name: "送信を許可" })).toBeNull()
+  expect(screen.queryByRole("combobox")).toBeNull()
+  expect(
+    screen.getByRole("link", { name: "ローカルの ChatGPT で再確認" }).getAttribute("href"),
+  ).toBe("/sources/normalization-1/setup")
   expect(screen.getByText("setup-1")).toBeDefined()
   expect(screen.getByText("一部のみ")).toBeDefined()
   expect(request).toHaveBeenCalledTimes(1)

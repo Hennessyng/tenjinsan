@@ -3,7 +3,7 @@
     position: absolute;
     inset: 56px 0 0 auto;
     z-index: 25;
-    width: min(780px, 56vw);
+    width: min(936px, 67.2vw);
     padding: 14px 0 0 18px;
     background: var(--lib-oak);
     box-shadow: -10px 0 30px rgba(0, 0, 0, 0.35);
@@ -492,6 +492,15 @@
     }
     .case {
       grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 959px) and (max-height: 30rem) {
+    #desk-body {
+      overflow-y: auto;
+    }
+    .desk-main {
+      flex: none;
+      overflow: visible;
     }
   }
   #desk-title:focus {

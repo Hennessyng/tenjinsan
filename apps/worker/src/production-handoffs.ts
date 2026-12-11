@@ -14,6 +14,7 @@ import {
 import {
   type ProviderAuthority,
   ProviderError,
+  requireInferenceReview,
   type VerifiedRouteCapacity,
 } from "@reading-studio/providers"
 import type { Storage } from "@reading-studio/storage"
@@ -25,11 +26,11 @@ export function recoverQuestionHandoffs(
   capacity?: VerifiedRouteCapacity,
 ): void {
   for (const grant of storage.sources.listActiveGrants()) {
+    if (!storage.liveStudyGuard.includes(grant.setupRevisionId)) continue
     const setup = storage.sources.getSetup(grant.setupRevisionId)
+    if (setup?.analysis.purpose) continue
     if (
       !setup ||
-      setup.analysis.purpose ||
-      !storage.liveStudyGuard.includes(setup.id) ||
       setup.analysis.provider === "openai" ||
       storage.sources.getLatestSetup(setup.studyId)?.id !== setup.id
     )
@@ -40,6 +41,52 @@ export function recoverQuestionHandoffs(
     })
     resumeGenerationChecks(storage, setup.id)
   }
+}
+
+export function resumeGenerationChecks(storage: Storage, setupId: string): void {
+  const setup = storage.sources.getSetup(setupId)
+  if (setup?.analysis.purpose) return
+  if (
+    setup?.analysis.analysisPromptVersion !== "whole-book-2" ||
+    storage.sources.getLatestSetup(setup.studyId)?.id !== setup.id
+  )
+    return
+  try {
+    requireInferenceReview(setup)
+  } catch (error) {
+    if (error instanceof ProviderError && error.code === "route-re-review-required") return
+    throw error
+  }
+  for (const job of storage.execution.listSetupJobs(setupId)) {
+    if (
+      job.state !== "completed" ||
+      job.cancellationRequested ||
+      storage.sources.getGrant(job.grant.id)?.kind !== "active"
+    )
+      continue
+    if (job.stage === "outline" && storage.briefs.approved(job.inputRevisionId))
+      saveGenerationStage(storage, job)
+    if (job.stage === "lesson") {
+      const outline = storage.outlines.current(setup.studyId)
+      const approved = storage.outlines.approved(job.inputRevisionId)
+      if (outline?.status === "approved" && approved && outline.draft.id === approved.id)
+        advanceLessonStage(storage, job)
+    }
+  }
+}
+
+export function advanceProductionStage(
+  storage: Storage,
+  job: Job,
+  access: Pick<ProviderAuthority, "localSubscriptions" | "capacity">,
+): void {
+  if (job.state !== "completed") return
+  if (storage.sources.getSetup(job.setupRevisionId)?.analysis.purpose) return
+  if (job.stage === "analysis") {
+    advanceQuestionHandoff(storage, job.grant, access)
+    if (job.id.startsWith("check-")) resumeGenerationChecks(storage, job.setupRevisionId)
+  }
+  if (job.stage === "lesson") advanceLessonStage(storage, job)
 }
 
 export function advanceQuestionHandoff(
@@ -57,6 +104,7 @@ export function advanceQuestionHandoff(
       storage.sources.getLatestSetup(setup.studyId)?.id !== setup.id
     )
       throw new ProviderError("unauthorized")
+    requireInferenceReview(setup)
     const refusal = storage.setupScheduling.failure(grant.id)
     if (refusal && refusal !== "scheduling-interrupted") {
       console.info(
@@ -68,7 +116,10 @@ export function advanceQuestionHandoff(
       questionBankStatus(
         storage,
         setup,
-        storage.workflow.findSuccessfulAnalysis(analysisCacheKey(setup.analysis)),
+        storage.workflow.findSuccessfulAnalysis(analysisCacheKey(setup.analysis), {
+          setupId: setup.id,
+          grantId: grant.id,
+        }),
       ) === "incompatible"
     )
       throw new QuestionsHandoffError("bank-incompatible")
@@ -93,42 +144,4 @@ export function advanceQuestionHandoff(
       }),
     )
   }
-}
-export function resumeGenerationChecks(storage: Storage, setupId: string): void {
-  const setup = storage.sources.getSetup(setupId)
-  if (
-    setup?.analysis.purpose ||
-    setup?.analysis.analysisPromptVersion !== "whole-book-2" ||
-    storage.sources.getLatestSetup(setup.studyId)?.id !== setup.id
-  )
-    return
-  for (const job of storage.execution.listSetupJobs(setupId)) {
-    if (
-      job.state !== "completed" ||
-      job.cancellationRequested ||
-      storage.sources.getGrant(job.grant.id)?.kind !== "active"
-    )
-      continue
-    if (job.stage === "outline" && storage.briefs.approved(job.inputRevisionId))
-      saveGenerationStage(storage, job)
-    if (job.stage === "lesson") {
-      const outline = storage.outlines.current(setup.studyId)
-      const approved = storage.outlines.approved(job.inputRevisionId)
-      if (outline?.status === "approved" && approved && outline.draft.id === approved.id)
-        advanceLessonStage(storage, job)
-    }
-  }
-}
-export function advanceProductionStage(
-  storage: Storage,
-  job: Job,
-  access: Pick<ProviderAuthority, "localSubscriptions" | "capacity">,
-): void {
-  if (job.state !== "completed" || storage.sources.getSetup(job.setupRevisionId)?.analysis.purpose)
-    return
-  if (job.stage === "analysis") {
-    advanceQuestionHandoff(storage, job.grant, access)
-    if (job.id.startsWith("check-")) resumeGenerationChecks(storage, job.setupRevisionId)
-  }
-  if (job.stage === "lesson") advanceLessonStage(storage, job)
 }

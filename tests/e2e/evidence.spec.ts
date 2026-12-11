@@ -1,17 +1,14 @@
 import { mkdir } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
 import { evidenceFixture } from "@reading-studio/server/evidence-fixture"
+import { anonymousLocal, foreignFeatureStudy } from "./anonymous-local.ts"
 
 test.describe("evidence and privacy gate", () => {
   let fixture: Awaited<ReturnType<typeof evidenceFixture>>
   test.beforeEach(async ({ page }) => {
     fixture = await evidenceFixture()
     await mkdir(".omo/evidence/reading-studio/task-20", { recursive: true })
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.goto(`${fixture.origin}${fixture.path}`)
+    await anonymousLocal(page, fixture, fixture.path)
   })
   test.afterEach(async () => fixture.close())
 
@@ -26,7 +23,7 @@ test.describe("evidence and privacy gate", () => {
         path: `.omo/evidence/reading-studio/task-20/flagged-${width}.png`,
         fullPage: true,
       })
-      for (const category of ["support", "qualification", "translation", "visual"])
+      for (const category of ["Support", "Qualifications", "Translation", "Visual assumptions"])
         await page
           .getByRole("button", { name: `Acknowledge ${category} uncertainty`, exact: true })
           .click()
@@ -69,7 +66,7 @@ test.describe("evidence and privacy gate", () => {
       const current = fixture.storage.reviews.current(fixture.lesson.id)
       expect(current?.projectionHash).not.toBe(previous?.projectionHash)
       expect(current?.semantic.every((item) => item.status === "unresolved")).toBe(true)
-      for (const category of ["support", "qualification", "translation", "visual"])
+      for (const category of ["Support", "Qualifications", "Translation", "Visual assumptions"])
         await page
           .getByRole("button", { name: `Acknowledge ${category} uncertainty`, exact: true })
           .click()
@@ -136,7 +133,7 @@ test.describe("evidence and privacy gate", () => {
     expect((await post({ expectedId: current.id, action: "privacy-reviewed" })).status()).toBe(409)
     await page.reload()
     await expect(page.getByRole("alert").filter({ hasText: "unsupported-quotation" })).toBeVisible()
-    await page.getByRole("button", { name: "Acknowledge support uncertainty", exact: true }).click()
+    await page.getByRole("button", { name: "Acknowledge Support uncertainty", exact: true }).click()
     await expect(page.getByRole("alert").filter({ hasText: "unsupported-quotation" })).toBeVisible()
     const foreign = await page.request.post(`${fixture.origin}${fixture.path}`, {
       headers: { origin: "https://foreign.invalid" },
@@ -147,7 +144,15 @@ test.describe("evidence and privacy gate", () => {
       (await page.request.get(`${fixture.origin}/evidence/other/${fixture.lesson.id}`)).status(),
     ).toBe(404)
     const anonymous = await browser.newContext()
-    expect((await anonymous.request.get(`${fixture.origin}${fixture.path}`)).status()).toBe(401)
+    expect((await anonymous.request.get(`${fixture.origin}${fixture.path}`)).status()).toBe(200)
+    const foreignStudy = foreignFeatureStudy(fixture)
+    expect(
+      (
+        await anonymous.request.get(
+          `${fixture.origin}/evidence/${foreignStudy}/${fixture.lesson.id}`,
+        )
+      ).status(),
+    ).toBe(404)
     await anonymous.close()
   })
 
@@ -169,7 +174,7 @@ test.describe("evidence and privacy gate", () => {
       text: "Ask a colleague.",
     })
     await page.reload()
-    for (const category of ["support", "qualification", "translation", "visual"])
+    for (const category of ["Support", "Qualifications", "Translation", "Visual assumptions"])
       await page.getByRole("button", { name: `Mark ${category} reviewed`, exact: true }).click()
     await page.getByRole("button", { name: "Confirm privacy review" }).click()
     await expect(page.getByRole("status")).toContainText("Ready for later publication approval")

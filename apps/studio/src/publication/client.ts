@@ -1,4 +1,4 @@
-import { ExportUi } from "@reading-studio/contracts"
+import { ExportUi } from "@reading-studio/contracts/export-ui"
 import { z } from "zod"
 
 const Pair = z.object({ en: z.string(), ja: z.string() })

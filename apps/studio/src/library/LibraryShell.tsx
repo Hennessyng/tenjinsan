@@ -9,7 +9,7 @@ import {
 } from "react"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
 import { LanguageSwitch } from "../i18n/LanguageSwitch.tsx"
-import { SelectedLibraryStudy, useLibraryContext } from "./client.ts"
+import { ExplicitLibraryStudy, SelectedLibraryStudy, useLibraryContext } from "./client.ts"
 import { LibraryDesk, LibraryRoute } from "./LibraryDesk.tsx"
 import { LibraryHall } from "./LibraryHall.tsx"
 import { navigateRoom } from "./navigation.ts"
@@ -223,7 +223,9 @@ export function LibraryShell({
           ) : ready ? (
             <LibraryFrameContext value={true}>
               <SelectedLibraryStudy value={study}>
-                <Fragment key={resetNonce}>{children()}</Fragment>
+                <ExplicitLibraryStudy value={selected}>
+                  <Fragment key={resetNonce}>{children()}</Fragment>
+                </ExplicitLibraryStudy>
               </SelectedLibraryStudy>
             </LibraryFrameContext>
           ) : loadError ? (

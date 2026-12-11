@@ -1,6 +1,7 @@
 import { queueGenerationStage } from "@reading-studio/generation/provider-stages"
 import { expect } from "vitest"
-import { completedInvocation, type ManagedWorkflow } from "./managed-workflow-fixture.ts"
+import type { ManagedWorkflow } from "./managed-workflow-fixture.ts"
+import { completedInvocation } from "./managed-workflow-fixture.ts"
 import {
   approveBrief,
   chapterOutput,

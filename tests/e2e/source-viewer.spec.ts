@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
 import { sourceViewerFixture } from "@reading-studio/server/source-viewer-fixture"
+import { anonymousLocal } from "./anonymous-local.ts"
 
 test.describe("source-viewer", () => {
   let fixture: Awaited<ReturnType<typeof sourceViewerFixture>>
@@ -12,16 +13,12 @@ test.describe("source-viewer", () => {
     await fixture.close()
   })
   test.beforeEach(async ({ page }) => {
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await expect(page.locator('[data-authenticated="true"]')).toBeVisible()
+    await anonymousLocal(page, fixture)
   })
 
   for (const width of [375, 768, 1280]) {
     test(`focuses a persisted citation with context at ${width}px`, async ({ page }) => {
-      // Given: a real authenticated session and persisted source span.
+      // Given: the anonymous local owner and a persisted source span.
       await page.setViewportSize({ width, height: 900 })
       // When
       await page.goto(`${fixture.origin}/sources/revision-fixture?citation=${fixture.citation}`)
@@ -44,7 +41,8 @@ test.describe("source-viewer", () => {
       )
       await expect(page.locator("#passage")).toContainText("Listen closely.")
       await expect(page.getByText("Page iv", { exact: true }).first()).toBeVisible()
-      await expect(page.getByText("Partial coverage", { exact: true })).toBeVisible()
+      await page.getByText("Coverage and edition details", { exact: true }).click()
+      await expect(page.getByText(/Import status: normalized.*partial coverage/)).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       )
@@ -78,7 +76,7 @@ test.describe("source-viewer", () => {
       await page.goto(`${fixture.origin}/sources/revision-fixture?chapter=2`)
       await page.getByText("Coverage and edition details", { exact: true }).click()
       await expect(
-        page.getByText("Excluded: appendix.xhtml — unsupported-media", { exact: true }),
+        page.getByText("Omitted: appendix.xhtml — unsupported-media", { exact: true }),
       ).toBeVisible()
       await expect(page.getByText("This resource was excluded:", { exact: false })).toBeVisible()
       await page.screenshot({
@@ -184,7 +182,7 @@ test.describe("source-viewer", () => {
     await expect(page.getByRole("heading", { name: "Missing reference" })).toBeVisible()
   })
 
-  test("requires authentication before returning source text", async ({ page }) => {
+  test("reads owned source without a session but refuses a foreign revision", async ({ page }) => {
     // Given
     await page.context().clearCookies()
     // When
@@ -192,7 +190,12 @@ test.describe("source-viewer", () => {
       `${fixture.origin}/sources/revision-fixture?citation=${fixture.citation}`,
     )
     // Then
-    expect(response?.status()).toBe(401)
+    expect(response?.status()).toBe(200)
+    await expect(page.getByText("A good question opens a door.")).toBeVisible()
+    const foreign = await page.goto(
+      `${fixture.origin}/sources/foreign-revision?citation=${fixture.citation}`,
+    )
+    expect(foreign?.status()).toBe(404)
     await expect(page.getByText("A good question opens a door.")).toHaveCount(0)
   })
 })

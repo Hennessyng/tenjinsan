@@ -1,18 +1,21 @@
 import { AnalysisRevision, analysisCacheKey } from "@reading-studio/contracts"
 import type { Storage } from "@reading-studio/storage"
 import type { completeGraphFixtures } from "@reading-studio/storage/test-support"
+import type { verifiedQuestionHistory } from "./question-persistence-history.ts"
 
 export function questionIdentityScope(args: {
   readonly storage: Storage
   readonly graph: ReturnType<typeof completeGraphFixtures>
   readonly name: string
   readonly shared: boolean
+  readonly history?: Awaited<ReturnType<typeof verifiedQuestionHistory>>
 }) {
-  const { storage, graph, name, shared } = args
+  const { storage, name, shared } = args
+  const graph = args.history ?? args.graph
   storage.sources.createStudy({
     id: `study-${name}`,
     ownerId: "owner-1",
-    editionId: graph.edition.id,
+    editionId: graph.setup.editionId,
   })
   const setup = storage.sources.appendSetup({
     record: {
@@ -21,7 +24,7 @@ export function questionIdentityScope(args: {
       studyId: `study-${name}`,
       analysis: {
         ...graph.setup.analysis,
-        model: "openai/gpt-4.1-mini",
+        model: args.history?.setup.analysis.model ?? "openai/gpt-4.1-mini",
         settings: {
           ...graph.setup.analysis.settings,
           maxOutputTokens: shared || name === "prior" ? 1000 : 999,

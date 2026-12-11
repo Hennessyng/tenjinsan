@@ -1,46 +1,8 @@
-import { DEFAULT_ARCHIVE_LIMITS } from "@reading-studio/ingestion/archive"
 import { docxEntries, epubEntries, zipFixture } from "@reading-studio/ingestion/test-support"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 import { z } from "zod"
-import { uploadHarness } from "./testing/upload-harness.ts"
-
-const harnesses: Awaited<ReturnType<typeof uploadHarness>>[] = []
-afterEach(async () => {
-  for (const harness of harnesses.splice(0)) await harness.close()
-})
-
-async function draft(bytes: Buffer<ArrayBuffer>, media: string) {
-  const harness = await uploadHarness({
-    providerAvailable: true,
-    limits: DEFAULT_ARCHIVE_LIMITS,
-    queueAnalysis: true,
-  })
-  harnesses.push(harness)
-  const uploaded = await fetch(`${harness.origin}/api/imports/upload`, {
-    method: "POST",
-    headers: { ...harness.headers, "content-type": media },
-    body: bytes,
-  })
-  expect(uploaded.status).toBe(202)
-  const revision = z
-    .object({ normalizationRevisionId: z.string() })
-    .parse(await uploaded.json()).normalizationRevisionId
-  const headers = { origin: harness.origin, "content-type": "application/json" }
-  const response = await fetch(`${harness.origin}/api/study-setup/${revision}`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ provider: "anthropic" }),
-  })
-  expect(response.status).toBe(201)
-  const setupId = z.object({ setupId: z.string() }).parse(await response.json()).setupId
-  const send = () =>
-    fetch(`${harness.origin}/api/study-setup/${revision}/${setupId}`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ decision: "send" }),
-    })
-  return { harness, revision, setupId, headers, send }
-}
+import { managedServerChoice } from "./testing/managed-server-session.ts"
+import { preparationDraft as draft } from "./testing/preparation-fixture.ts"
 
 it("queues real analysis after importing DOCX with ordinary blank paragraphs", async () => {
   // Given
@@ -63,7 +25,12 @@ it("queues real analysis after importing DOCX with ordinary blank paragraphs", a
   // Then
   expect(response.status).toBe(200)
   expect(harness.sourceStorage.sources.getGrant(`grant-${setupId}`)?.kind).toBe("active")
-  expect(harness.sourceStorage.counts()).toMatchObject({ jobs: 4, attempts: 0 })
+  expect(harness.sourceStorage.sources.getGrant(`grant-${setupId}`)?.categories).toEqual([
+    "book-text",
+    "derived-study-material",
+    "reader-context",
+  ])
+  expect(harness.sourceStorage.counts()).toMatchObject({ jobs: 1, attempts: 0 })
   const normalization = harness.sourceStorage.sources.getNormalization(revision)
   const blocks =
     normalization?.resources.flatMap((resource) =>
@@ -96,11 +63,11 @@ it("keeps meaningful EPUB anchors without treating empty locators as analysis wi
       resource.status === "included" ? resource.blocks : [],
     ),
   ).toContainEqual(expect.objectContaining({ text: "", originalFragment: "retained-anchor" }))
-  expect(harness.sourceStorage.counts()).toMatchObject({ jobs: 2, attempts: 0 })
+  expect(harness.sourceStorage.counts()).toMatchObject({ jobs: 1, attempts: 0 })
 })
 
 it.each([1, 2])(
-  "refuses an over-window imported TXT before granting, including retry %s",
+  "refuses an over-budget imported TXT before granting, including retry %s",
   async (tries) => {
     // Given
     const text = "x".repeat(128 * 12_000 + 1)
@@ -129,7 +96,7 @@ it.each([1, 2])(
           error: z.literal("scope-limit"),
           coverage: z.object({
             transmission: z.literal("not-sent"),
-            reason: z.literal("analysis-window-limit"),
+            reason: z.literal("attempt-budget-limit"),
             requiredWindows: z.number().int(),
             maxWindows: z.literal(128),
             unsentRanges: z.array(
@@ -143,7 +110,10 @@ it.each([1, 2])(
           }),
         })
         .parse(JSON.parse(response.body))
-      expect(refusal.coverage.requiredWindows).toBeGreaterThan(128)
+      expect(refusal.coverage.requiredWindows).toBe(1)
+      expect(
+        harness.sourceStorage.sources.getSetup(setupId)?.analysis.processing?.plan,
+      ).toBeUndefined()
       expect(
         refusal.coverage.unsentRanges.reduce((sum, range) => sum + range.end - range.start, 0),
       ).toBe(text.length)
@@ -163,24 +133,36 @@ it.each([1, 2])(
 )
 
 it.each(["あ".repeat(12_000), "\\".repeat(12_000)])(
-  "refuses a single window whose serialized request cannot fit before granting",
+  "plans verification room for Unicode or escaped text without dropping source or resizing after consent",
   async (text) => {
     // Given
     const { harness, setupId, send } = await draft(Buffer.from(text), "text/plain")
+    const before = harness.sourceStorage.sources.getSetup(setupId)
     // When
     const response = await send()
     // Then
-    expect(response.status).toBe(422)
-    expect(await response.json()).toMatchObject({
-      error: "scope-limit",
-      coverage: {
-        transmission: "not-sent",
-        reason: "request-byte-limit",
-        unsentRanges: [expect.objectContaining({ start: 0, end: text.length })],
-      },
-    })
-    expect(harness.sourceStorage.sources.getGrant(`grant-${setupId}`)).toBeNull()
-    expect(harness.sourceStorage.counts()).toMatchObject({ grants: 0, jobs: 0, attempts: 0 })
+    expect(response.status).toBe(200)
+    expect(harness.sourceStorage.sources.getGrant(`grant-${setupId}`)?.kind).toBe("active")
+    expect(harness.sourceStorage.counts().jobs).toBeGreaterThan(1)
+    expect(harness.sourceStorage.counts().attempts).toBe(0)
+    const setup = harness.sourceStorage.sources.getSetup(setupId)
+    expect(setup).toEqual(before)
+    expect(setup?.analysis.processing?.preprocessingVersion).toBe("batched-room-5")
+    const plan = setup?.analysis.processing?.plan
+    if (!plan) throw new TypeError("Missing signed verification-room plan")
+    const ranges = plan.flatMap((window) => window.ranges ?? [window])
+    expect(ranges[0]?.start).toBe(0)
+    expect(ranges.at(-1)?.end).toBe(text.length)
+    expect(ranges.reduce((sum, range) => sum + range.end - range.start, 0)).toBe(text.length)
+    expect(
+      ranges.every(
+        (range, index) =>
+          index === 0 ||
+          (range.start === ranges[index - 1]?.end &&
+            range.blockId === ranges[index - 1]?.blockId &&
+            range.resourcePath === ranges[index - 1]?.resourcePath),
+      ),
+    ).toBe(true)
   },
 )
 
@@ -202,7 +184,8 @@ it("renders Japanese non-API preparation refusal without granting or queuing", a
   expect(body).toContain('lang="ja"')
   expect(body).toContain("資料の準備を中止しました")
   expect(body).not.toContain("Source preparation stopped")
-  expect(body).toContain("analysis-window-limit")
+  expect(body).toContain("<code>attempt-budget-limit</code>")
+  expect(body).toContain("最大8件")
   expect(body).toContain(`href="/sources/${revision}/setup?lang=ja"`)
   expect(harness.sourceStorage.sources.getGrant(`grant-${setupId}`)).toBeNull()
   expect(harness.sourceStorage.counts()).toMatchObject({ grants: 0, jobs: 0, attempts: 0 })
@@ -231,7 +214,7 @@ it("offers no smaller scope after preparation refuses the whole document, and re
     method: "POST",
     headers,
     body: JSON.stringify({
-      provider: "anthropic",
+      ...managedServerChoice,
       scope: "partial",
       chapters: ["word/header1.xml"],
     }),
@@ -258,14 +241,10 @@ it("offers no smaller scope after preparation refuses the whole document, and re
 it.each([
   [
     "en",
-    "Import a smaller document",
-    /source scope|revise the scope|\benlarge|\braise (the |a )?limit|\bincrease|\btruncat/i,
+    "with the operator",
+    /revise the scope|\b(enlarge|raise|increase) (your |the |a )?(limit|budget)|truncate (the |your )?(text|book)/i,
   ],
-  [
-    "ja",
-    "より小さな文書を取り込んでください",
-    /資料の範囲を見直|範囲を選|上限を(引き上げ|拡大)|切り詰め(て|ます)送/,
-  ],
+  ["ja", "運用者と確認", /資料の範囲を見直|範囲を選|上限を(引き上げ|拡大)|切り詰め(て|ます)送/],
 ])(
   "gives %s recovery guidance without a removed scope chooser, silent truncation or larger limits",
   async (locale, expected, forbidden) => {

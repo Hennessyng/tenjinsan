@@ -9,6 +9,8 @@ export function localRequestBytes(
 ): number {
   return Buffer.byteLength(JSON.stringify(localToolInput(provider, request)), "utf8")
 }
+// Frozen plans used this estimate. Keep its quantity, never its old implication
+// of downstream measurement; actual RPC frames are separately bound at write.
 export function legacyLocalReservationBytes(
   provider: LocalSubscriptionProvider,
   request: StructuredRequest,

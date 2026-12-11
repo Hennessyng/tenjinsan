@@ -1,10 +1,15 @@
 import { generateQuestions } from "@reading-studio/generation/questions"
 import { ProviderError } from "@reading-studio/providers"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { questionIdentityFixture } from "./question-identity-fixture.ts"
+import { verifiedQuestionHistory } from "./question-persistence-history.ts"
 import { referenceDraft } from "./question-reference-fixture.ts"
 
 const fixtures: ReturnType<typeof questionIdentityFixture>[] = []
+let history: Awaited<ReturnType<typeof verifiedQuestionHistory>>
+beforeAll(async () => {
+  history = await verifiedQuestionHistory()
+})
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
@@ -21,20 +26,24 @@ afterEach(() => {
     vi.restoreAllMocks()
     for (const fixture of fixtures.splice(0)) fixture.close()
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
   }
 })
 function given() {
-  const fixture = questionIdentityFixture()
+  const fixture = questionIdentityFixture(history)
   fixtures.push(fixture)
   return fixture
 }
-const expired = () => new Date(Date.now() - 240000)
+const orphanReceipt = {
+  clock: () => new Date(Date.now() - 240000),
+  awaitingVerification: true,
+} as const
 
 it("marks an incompatible-bank refusal nonretryable and continues other work without dispatch", async () => {
   // Given
   const { storage, scope, capture, local, worker, dispatch } = given()
   const current = scope("current")
-  const { job } = capture(current, referenceDraft(storage, current), { clock: expired })
+  const { job } = capture(current, referenceDraft(storage, current), orphanReceipt)
   const model = generateQuestions(current.input, current.draft)
   const bank = storage.interviews.create({
     id: "preserved-incompatible-bank",
@@ -68,7 +77,7 @@ it("honors cancellation of an orphan with a known receipt without persisting or 
   // Given
   const { storage, scope, capture, worker, dispatch } = given()
   const current = scope("current")
-  const { job } = capture(current, referenceDraft(storage, current), { clock: expired })
+  const { job } = capture(current, referenceDraft(storage, current), orphanReceipt)
   const attempts = storage.execution.listAttempts(job.runId)
   storage.execution.requestCancellation({ jobId: job.id })
   // When
@@ -84,7 +93,7 @@ it("lets cancellation win if it arrives before an expected persistence refusal",
   // Given
   const { storage, scope, capture, worker, dispatch } = given()
   const current = scope("current")
-  const { job } = capture(current, referenceDraft(storage, current), { clock: expired })
+  const { job } = capture(current, referenceDraft(storage, current), orphanReceipt)
   const runtime = worker((store, currentJob) => {
     store.execution.requestCancellation({ jobId: currentJob.id })
     throw new ProviderError("bank-incompatible")
@@ -102,7 +111,7 @@ it("does not swallow unexpected persistence errors", async () => {
   // Given
   const { storage, scope, capture, worker, dispatch } = given()
   const current = scope("current")
-  capture(current, referenceDraft(storage, current), { clock: expired })
+  capture(current, referenceDraft(storage, current), orphanReceipt)
   // When / Then
   await expect(
     worker(() => {

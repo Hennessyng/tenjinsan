@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from "vitest"
 import { z } from "zod"
+import { managedServerChoice } from "./testing/managed-server-session.ts"
 import { uploadHarness } from "./testing/upload-harness.ts"
 
 const harnesses: Awaited<ReturnType<typeof uploadHarness>>[] = []
@@ -8,7 +9,11 @@ afterEach(async () => {
 })
 
 async function imported() {
-  const harness = await uploadHarness({ providerAvailable: true })
+  const harness = await uploadHarness({
+    localSubscriptions: true,
+    managedChatGPT: true,
+    managedCapacity: true,
+  })
   harnesses.push(harness)
   const response = await fetch(`${harness.origin}/api/imports/upload`, {
     method: "POST",
@@ -29,7 +34,7 @@ async function imported() {
     const response = await fetch(`${harness.origin}/api/study-setup/${revision}`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ provider: "anthropic", scope: "whole-document" }),
+      body: JSON.stringify({ ...managedServerChoice, scope: "whole-document" }),
     })
     expect(response.status).toBe(201)
     return z.object({ setupId: z.string() }).parse(await response.json()).setupId

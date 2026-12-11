@@ -4,24 +4,23 @@ import {
   subscriptionDestination,
 } from "@reading-studio/contracts"
 import type { Storage } from "@reading-studio/storage"
+import { chatGPTModels } from "./subscription-model-access.ts"
 
 export function subscriptionChoices(storage: Storage | undefined, ownerId: string, local: boolean) {
   const installation = storage?.sources.getInstallation(ownerId)
   if (!local || !storage || !installation) return []
-  return LocalSubscriptionProvider.options.flatMap((provider) => {
-    const login =
-      provider === "chatgpt-subscription"
-        ? storage.subscriptionLogin
-        : storage.grokSubscriptionLogin
-    const state = login.status(installation)
-    return login.canDispatch(installation)
-      ? state.models.map((model) => ({
-          provider,
-          model: model.model,
-          label: `${provider === "chatgpt-subscription" ? "ChatGPT" : "Grok"} subscription / ${model.label}`,
-        }))
-      : []
-  })
+  const login = storage.subscriptionLogin
+  const state = login.status(installation)
+  return state.status === "connected" &&
+    state.catalog === "checked" &&
+    login.canDispatch(installation)
+    ? chatGPTModels(storage, { ownerId, installationId: installation }, state).map((model) => ({
+        provider: "chatgpt-subscription" as const,
+        model: model.model,
+        label: `ChatGPT subscription / ${model.label}`,
+        access: model.access,
+      }))
+    : []
 }
 export function selectedSubscription(
   storage: Storage | undefined,
@@ -29,6 +28,7 @@ export function selectedSubscription(
   provider: StudySetupRevision["analysis"]["provider"],
 ) {
   const parsed = LocalSubscriptionProvider.safeParse(provider)
+  if (provider !== "chatgpt-subscription") return null
   const installation = storage?.sources.getInstallation(ownerId)
   if (!parsed.success || !storage || !installation) return null
   const login =
@@ -44,6 +44,7 @@ export async function refreshSubscription(
   provider: StudySetupRevision["analysis"]["provider"],
 ) {
   const parsed = LocalSubscriptionProvider.safeParse(provider)
+  if (provider !== "chatgpt-subscription") return
   const installation = storage?.sources.getInstallation(ownerId)
   if (parsed.success && storage && installation) {
     const login =

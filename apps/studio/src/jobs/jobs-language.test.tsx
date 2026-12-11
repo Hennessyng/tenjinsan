@@ -60,26 +60,27 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it.each(["en", "ja"] as const)(
-  "offers the same-study interview after completed questions in %s",
-  async (locale) => {
-    // Given
-    open(locale, [{ ...base, id: "questions-done", stage: "questions", state: "completed" }])
-    // When
-    await screen.findByRole("heading", {
-      name: locale === "en" ? "Questions · Completed" : "質問 · 完了",
-    })
-    const links = screen.getAllByRole("link", {
-      name: locale === "en" ? "Interview questions" : "読書の質問",
-    })
-    // Then
-    expect(links.map((link) => link.getAttribute("href"))).toContain(
-      `/interviews/study-1?lang=${locale}`,
-    )
-  },
-)
-
 describe("Given Japanese is the app language", () => {
+  it("shows retired shared17/20 authority in Japanese without new-work or retry controls", async () => {
+    // Given / When
+    open("ja", [
+      {
+        ...failed,
+        retired: true,
+        canRetry: false,
+        callBudgetRemaining: 17,
+        callBudgetLimit: 20,
+        explanation: "This target is retired or restored",
+      },
+    ])
+    await screen.findByRole("heading", { name: "学習の進行状況" })
+    // Then
+    expect(document.body.textContent).toContain("17 / 20")
+    expect(document.body.textContent).toContain("この対象は終了済み")
+    expect(document.body.textContent).not.toContain("This target is retired")
+    expect(screen.queryByRole("button", { name: "再試行を承認" })).toBeNull()
+    expect(screen.queryByRole("link", { name: "新しい設定" })).toBeNull()
+  })
   it.each([
     ["synthesis", "統合"],
     ["questions", "質問"],

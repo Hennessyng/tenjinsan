@@ -8,7 +8,7 @@ const Archive = z.strictObject({
   digest: Hash,
   payload: z.strictObject({
     version: z.literal(1),
-    schemaVersion: z.literal(10),
+    schemaVersion: z.literal(11),
     ownerHandle: z.literal("historical-owner"),
     tables: z.array(z.object({ name: z.string(), rows: z.array(z.unknown()) })),
     history: z.array(z.unknown()),

@@ -2,12 +2,11 @@
 
 ## Current execution contract
 
-The user approved tool-managed execution for local ChatGPT and Grok. This supersedes
-the earlier allowance-only and every-internal-request accounting requirements.
-The ordinary Setup flow can now sign in, discover models, review selected source,
-save destination-bound consent and Send through the official local tool.
-Production continues to use explicitly configured OpenRouter. Existing explicitly
-selected API and legacy Codex routes are preserved; none is an automatic fallback.
+Only **local managed ChatGPT** is eligible for new inference. Connection or model
+discovery for other tools is not dispatch authority. Ordinary book summaries use
+the [app-bounded policy](APP-SUMMARIES.md); strict study Send also needs verified
+capacity for its exact reviewed route. Neither hosted operation nor a saved legacy
+configuration enables an API-key fallback. Historical native release stays closed.
 
 **Tenjinsan's call budget counts its issued generation attempts, including its own
 schema repairs and approved retries. It does not count every request, retry or
@@ -41,7 +40,7 @@ to discover whether a previous request was queued.
   strict subset requires all properties to be required. The original application
   schema, lineage and citation checks are unchanged. The receipt records the output
   format; this is not a provider/model/account fallback or an automatic replay.
-- **Grok:** official ACP sign-in and cached OAuth refresh. The process receives an
+- **Grok (historical adapter, not a current inference route):** official ACP sign-in and cached OAuth refresh. The process receives an
   explicit empty tool allowlist, no memory/subagents/web/plan features and a one-tool-turn
   limit. Storage mode is explicitly local rather than remote history writeback.
   Each generation creates a new session with no supplied MCP servers, selects
@@ -117,6 +116,119 @@ This is POSIX-only; force-killing the supervisor itself is not a verified recove
 Backups exclude connection state and tool homes. Observed identity is removed from
 historical setup/analysis records while distinct destination cache identities remain
 distinct through private per-capture aliases. Restored grants remain non-authorizing.
+
+## One-fresh-study execution guard (TEN-27)
+
+This opt-in guard is **not enabled by route eligibility or sign-in**. Both the API
+and worker must run the reviewed checkout with the same explicit
+`STUDIO_LIVE_STUDY_TARGET` JSON configuration. It contains `authorizationId` (a fresh
+UUID), `studyId`, `setupRevisionId`, the exact account-reported `model`, and
+`sourceHash` (the reviewed synthetic document's edition hash). These are target
+identifiers, not credentials or an authentication token. Never put native tokens
+or provider keys in this configuration.
+
+Prepare only a fresh synthetic document and draft setup first; **do not Send**.
+Arming refuses any study with an existing transmission grant, job, interview, or
+more than one setup. The setup must select managed ChatGPT, match the exact source
+hash/model and carry the provider-managed destination/policy. No other provider or
+model is substituted. The immutable authorization binds the complete setup,
+including source scope and observed destination identity. A different current
+setup, changed configuration, missing authorization, uncertain counter or unknown
+provider outcome stops the guarded work; it never falls back to an unscoped worker.
+
+The durable guard allows at most **20 reserved application attempts across all jobs
+in this study**. Prepared reservations, schema repairs and approved retries all
+consume the same allowance. Reservation runs in the existing SQLite immediate
+transaction and checks both per-run counters and attempt metadata using the normal
+run/attempt contract. Restarting with the same configuration preserves the count;
+a different authorization ID cannot re-arm/reset the study. Other studies retain
+their existing limits. The one-study ceiling still does not bound provider-internal
+requests or cost.
+
+Configured workers filter claims before recovery can alter old jobs, filter startup
+handoffs/completed lessons, and select only this study's queued outputs. They check
+the durable count before work and stop on exhaustion/unknown outcome. Workers
+emit one `live-study-scoped` JSON event after validating the target and counters,
+before recovery. It includes only the process ID, attempt limit and reserved count;
+it contains no account, model, source or target payload. Match its process ID to
+the reviewed checkout. This event does not prove other processes are excluded.
+Workers
+without explicit target configuration skip the guarded study, and Send refuses a
+guarded target without its matching execution mode. The guard does not approve a
+brief, outline, review or publication: those actions remain deliberate and separate.
+In particular, a no-publication authorization must not be expanded by this guard.
+
+Guard records, shared accounting and retirement decisions are included in logical
+backups. Restored shared budgets are inert: their spent totals remain readable but
+cannot authorize new work. A standalone guard without a shared ledger blocks logical
+backup rather than silently losing its cap. Logical schema 11 requires the ledger
+table manifest; older schema-10 archives are refused rather than silently upgraded.
+Scoped startup will not retrofit authorization onto
+restored/historical jobs. Do not delete guard records or
+lower/reset old job budgets to recover allowance. Deploy the reviewed version to
+every process accessing the guarded library; an older checkout is not a verified
+guarded runtime. Do not restart a general worker against old data as a readiness
+probe.
+
+This mechanism has offline fixture verification only until independent review and
+a later authorized live prerequisite check. `gpt-6-luna` was reported by the local
+account as an offered model; the label is not a speed or full-stage eligibility
+guarantee. No source, grant, Send or real generation is created by installing or
+testing this code. A later live attempt still needs the exact model/source/target
+review and explicit Send, and must stop rather than retry an unknown outcome.
+
+### Shared recovery budget (offline-reviewed deployment required)
+
+Multiple approved targets for one owner/source use a single cumulative authorization,
+not a fresh 20-call allowance per target. `storage.liveStudyBudget.adopt(...)` requires
+the owner, source hash and **all** existing guarded targets for that scope, each with
+its exact immutable setup hash and expected spend. Adoption is atomic and refuses
+queued/running jobs, prepared/dispatching attempts, unknown outcomes or count mismatches.
+It creates an immutable membership and retirement record for each adopted target;
+the original setups, grants, runs, jobs, attempts and guard rows are not rewritten.
+Repeated identical adoption cannot reset spend. Unrelated sources retain 64 calls.
+
+Adoption and status count the same complete owner/source attempt scope used by the
+reservation trigger, not only enrolled targets. Unguarded same-source reservations
+therefore refuse adoption before a ledger is written; they are not silently ignored
+or charged to an unreviewed authorization. The operator must resolve that scope
+uncertainty through a separate reviewed plan. Once an owner has a budget, arming
+another unbudgeted guard is refused even for a different source; ordinary unrelated
+unguarded work retains its existing limit outside the migration-adoption window.
+
+For example, adopting targets with 0 and 3 reservations starts the shared ledger at
+3/20. The retired targets cannot Send/resume, enqueue, claim, preflight or dispatch,
+even if an old target is explicitly configured. Their historical consent records
+remain visible as evidence, not effective permission. Database triggers also block
+retired job claims/dispatch, reservation refunds and removal of execution history.
+
+A fresh target requires a separate exact approval with `budgetId` and `attemptLimit`
+in its `STUDIO_LIVE_STUDY_TARGET` descriptor. `approve({ ownerId, target })` binds its
+immutable setup, source, provider/model and destination and requires the limit to
+equal the available shared remainder (17 in the example). Reused or independently
+configured 20-call targets in that owner/source scope are rejected. Only one future
+target approval is admitted; repeated replacements are not automatic recovery.
+
+The existing immediate reservation transaction inserts the attempt and increments
+the shared ledger through a database trigger, alongside the per-run/per-target
+counters. Failure rolls back the whole transaction; separate processes cannot
+reserve an 18th additional call. Failed, cancelled or repaired work is never refunded.
+Runtime counter discrepancies and unknown outcomes stop work. The job view shows the
+shared remaining/total allowance and retired status; startup logs report the effective
+target limit and, when shared, cumulative spend. This remains an application-attempt
+limit, not a currency or provider-internal request cap.
+
+Do not activate this policy in a real library until the migration, retirement decision
+and exact remaining allowance have been independently reviewed. A new model/destination,
+new target and Send still require their own deliberate approvals. No account reconnection
+is needed merely to retire a study, and no old worker should be restarted to test it.
+
+Migration 0018 fences owners with pre-existing guards before any new work can start.
+Send/arming/claim/reserve/dispatch stay blocked until all those guards are adopted.
+Deletion cannot remove protected source/project history or bypass an unresolved
+barrier. Follow the exclusive SQLite/WAL-safe procedure in
+[BACKUP-RESTORE.md](BACKUP-RESTORE.md#guarded-library-policy-upgrade); do not launch
+the old scoped API/worker between migration and adoption.
 
 ## Verification status
 

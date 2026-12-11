@@ -9,11 +9,11 @@ const RepairRule = z.enum([
   "retain-outline-qualifications",
   "retain-outline-exclusions",
   "approved-outline-question-index",
+  "approved-outline-citation",
   "approved-question-reference",
   "approved-question-binding",
   "question-choice-contract",
 ])
-
 type RepairIssue = {
   readonly code: z.core.$ZodIssue["code"] | "invalid-json"
   readonly path: readonly (string | number)[]
@@ -30,8 +30,7 @@ function propertyNames(schema: Record<string, unknown>): ReadonlySet<string> {
     }
     const node = z.record(z.string(), z.unknown()).safeParse(value)
     if (!node.success) return
-    const propertiesKey = "properties"
-    const properties = z.record(z.string(), z.unknown()).safeParse(node.data[propertiesKey])
+    const properties = z.record(z.string(), z.unknown()).safeParse(node.data["properties"])
     if (properties.success) for (const key of Object.keys(properties.data)) names.add(key)
     for (const child of Object.values(node.data)) visit(child)
   }
@@ -123,10 +122,6 @@ export function preparedSchemaRepair(input: {
   return undefined
 }
 
-function assertNever(value: never): never {
-  throw new TypeError(`Unknown schema repair state: ${value}`)
-}
-
 export function receivedOutputCount(
   execution: Pick<Storage["execution"], "getAttemptReceipt">,
   attempts: readonly ExternalAttempt[],
@@ -139,4 +134,7 @@ export function receivedOutputCount(
       RecordedProviderReceipt.parse(JSON.parse(new TextDecoder().decode(body))).kind === "output"
     )
   }).length
+}
+function assertNever(value: never): never {
+  throw new TypeError(`Unknown schema repair state: ${value}`)
 }

@@ -39,6 +39,7 @@ const rangeIdentity = ({
 
 export class WholeBookPipeline {
   constructor(private readonly authority: ProviderAuthority) {}
+
   prepare(setupId: string, grantId: string): AnalysisRevision {
     const context = new WholeBookContext(this.authority, setupId, grantId)
     if (context.setup.batchedVerificationReserve)

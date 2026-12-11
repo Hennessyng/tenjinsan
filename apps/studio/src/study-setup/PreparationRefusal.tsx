@@ -28,9 +28,6 @@ export function PreparationRefusal({
           max: coverage.maxWindows,
         })}
       </p>
-      <p>
-        <code>{coverage.reason}</code>
-      </p>
       <p>{t("setup.refusal.body")}</p>
       <p>{t("setup.batched.windowBudget")}</p>
       {coverage.allowance && (
@@ -40,9 +37,6 @@ export function PreparationRefusal({
         </p>
       )}
       <UnsentRanges ranges={coverage.unsentRanges} />
-      <p>
-        <a href="/imports">{t("setup.refusal.import")}</a>
-      </p>
     </section>
   )
 }

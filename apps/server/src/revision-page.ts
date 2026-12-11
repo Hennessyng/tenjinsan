@@ -1,15 +1,11 @@
-import { randomUUID } from "node:crypto"
 import {
   assertNever,
-  isSubscriptionProvider,
   SetupRevisionId,
   StudyId,
   type StudySetupRevision,
   sameSubscriptionDestination,
-  wholeBookScope,
 } from "@reading-studio/contracts"
 import { translate } from "@reading-studio/contracts/i18n"
-import { configuredCredential } from "@reading-studio/providers"
 import { ContractBoundaryError, type Storage } from "@reading-studio/storage"
 import { revisionPage } from "@reading-studio/studio/revisions"
 import { sourcePage } from "@reading-studio/studio/source-viewer"
@@ -17,7 +13,7 @@ import type { Context, Hono } from "hono"
 import { html } from "hono/html"
 import { z } from "zod"
 import type { AppEnvironment } from "./middleware/access.ts"
-import { offeredModels } from "./provider-connections.ts"
+import { setupReviewUrl } from "./setup-review-url.ts"
 import { selectedSubscription, subscriptionChoices } from "./subscription-setup.ts"
 import { hasForwardedHeaders } from "./subscriptions.ts"
 
@@ -55,22 +51,18 @@ export function configureRevisionPage(app: Hono<AppEnvironment>, options: Option
     if (json) context.header("Cache-Control", "private, no-store")
     const id = StudyId.safeParse(context.req.param("study"))
     const ownerId = context.get("ownerId")
-    const modelChoices = await offeredModels(storage, ownerId)
     const localChoices = subscriptionChoices(
       storage,
       ownerId,
       (options.localSubscriptions ?? false) && !hasForwardedHeaders(context.req.raw.headers),
     )
     const available = (provider: StudySetupRevision["analysis"]["provider"], model: string) =>
-      isSubscriptionProvider(provider)
-        ? localChoices.some((choice) => choice.provider === provider && choice.model === model) &&
-          sameSubscriptionDestination(
-            selectedSubscription(storage, ownerId, provider) ?? undefined,
-            current().setup.analysis.destination,
-          )
-        : modelChoices.some((choice) => choice.provider === provider && choice.model === model) &&
-          (provider !== "anthropic" ||
-            (options.available?.(provider) ?? configuredCredential(provider) !== undefined))
+      provider === "chatgpt-subscription" &&
+      localChoices.some((choice) => choice.model === model) &&
+      sameSubscriptionDestination(
+        selectedSubscription(storage, ownerId, provider) ?? undefined,
+        current().setup.analysis.destination,
+      )
     const current = () =>
       storage.revisions.current({ studyId: id.success ? id.data : null, ownerId })
     try {
@@ -95,7 +87,8 @@ export function configureRevisionPage(app: Hono<AppEnvironment>, options: Option
         available: available(view.setup.analysis.provider, view.setup.analysis.model),
         error,
         canEdit: interview !== null && interview.analysisRevisionId === view.analysis?.id,
-        choices: modelChoices,
+        choices: [],
+        reviewUrl: reviewUrl(),
         locale,
       })
     }
@@ -104,15 +97,15 @@ export function configureRevisionPage(app: Hono<AppEnvironment>, options: Option
       const interview = storage.interviews.latest(view.setup.studyId)
       return {
         view,
-        ...(isSubscriptionProvider(view.setup.analysis.provider)
-          ? {
-              reviewUrl: `/sources/${encodeURIComponent(view.setup.analysis.normalizationRevisionId)}/setup/${encodeURIComponent(view.setup.id)}`,
-            }
-          : {}),
+        reviewUrl: reviewUrl(),
         available: available(view.setup.analysis.provider, view.setup.analysis.model),
         canEdit: interview !== null && interview.analysisRevisionId === view.analysis?.id,
-        choices: modelChoices,
+        choices: [],
       }
+    }
+    const reviewUrl = () => {
+      const setup = current().setup
+      return setupReviewUrl(setup)
     }
     const conflict = (status: 409 | 503 = 409) =>
       json
@@ -142,62 +135,18 @@ export function configureRevisionPage(app: Hono<AppEnvironment>, options: Option
             ? context.json({ forkStudyId: fork.setup.studyId })
             : context.redirect(`/revisions/${fork.setup.studyId}?lang=${locale}`, 303)
         }
-        case "provider": {
-          const choice = modelChoices.find(
-            (choice) =>
-              choice.provider === decision.provider &&
-              (decision.model === undefined
-                ? decision.provider === "anthropic"
-                : choice.model === decision.model),
-          )
-          if (!choice)
-            return json
-              ? context.json({ error: "Unsupported provider" }, 422)
-              : context.html(render(true), 422)
-          // Reconfiguring creates a NEW whole-book setup; a historical partial scope is
-          // never carried forward. The stored historical setup stays unchanged.
-          const extracted = storage.sources.getNormalization(
-            view.setup.analysis.normalizationRevisionId,
-          )
-          const scope = extracted ? wholeBookScope(extracted) : null
-          if (!scope) return conflict()
-          storage.revisions.revise({
-            ...identity,
-            analysis: {
-              ...view.setup.analysis,
-              scope,
-              destination: undefined,
-              provider: choice.provider,
-              model: choice.model,
-            },
-            generation: view.setup.generation,
-          })
-          break
-        }
-        case "consent": {
-          if (isSubscriptionProvider(view.setup.analysis.provider)) {
-            const reviewUrl = `/sources/${encodeURIComponent(view.setup.analysis.normalizationRevisionId)}/setup/${encodeURIComponent(view.setup.id)}`
-            return json
-              ? context.json({ error: "subscription-review-required", reviewUrl }, 409)
-              : context.redirect(reviewUrl, 303)
-          }
-          if (view.grant) return conflict()
-          if (!available(view.setup.analysis.provider, view.setup.analysis.model))
-            return conflict(503)
-          const installationId =
-            storage.sources.getInstallation(ownerId) ??
-            storage.sources.createInstallation({ id: randomUUID(), ownerId })
-          storage.sources.appendGrant({
-            id: `grant-${view.setup.id}`,
-            kind: "active",
-            setupRevisionId: view.setup.id,
-            installationId,
-            ownerId,
-            categories: ["book-text"],
-            approvedAt: new Date().toISOString(),
-          })
-          break
-        }
+        case "provider":
+        case "consent":
+          return json
+            ? context.json(
+                {
+                  error: "route-re-review-required",
+                  reviewUrl: reviewUrl(),
+                  transmission: "not-sent",
+                },
+                409,
+              )
+            : context.redirect(reviewUrl(), 303)
         default:
           return assertNever(decision)
       }
@@ -205,9 +154,6 @@ export function configureRevisionPage(app: Hono<AppEnvironment>, options: Option
       if (error instanceof ContractBoundaryError || error instanceof z.ZodError) return conflict()
       throw error
     }
-    return json
-      ? context.json(state())
-      : context.redirect(`/revisions/${view.setup.studyId}?lang=${locale}`, 303)
   }
   app.on(["GET", "POST"], "/revisions/:study", handle)
   app.on(["GET", "POST"], "/api/revision-page/:study", handle)

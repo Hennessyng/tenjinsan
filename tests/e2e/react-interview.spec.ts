@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test"
 import { interviewFixture } from "@reading-studio/server/interview-fixture"
+import { anonymousLocal, proxyAnonymousApi } from "./anonymous-local.ts"
 
 async function saveAndNavigate(page: Page, name: string): Promise<void> {
   await Promise.all([
@@ -13,19 +14,8 @@ test.describe("React interview", () => {
   let fixture: Awaited<ReturnType<typeof interviewFixture>>
   test.beforeEach(async ({ page }) => {
     fixture = await interviewFixture()
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.route(/\/api\/(interviews.*|library-(context|selection))$/, async (route) => {
-      const url = new URL(route.request().url())
-      await route.fulfill({
-        response: await route.fetch({
-          url: `${fixture.origin}${url.pathname}${url.search}`,
-          headers: { ...route.request().headers(), origin: fixture.origin },
-        }),
-      })
-    })
+    await anonymousLocal(page, fixture)
+    await proxyAnonymousApi(page, fixture)
   })
   test.afterEach(async () => {
     await fixture.close()
@@ -33,7 +23,7 @@ test.describe("React interview", () => {
 
   for (const width of [375, 768, 1280]) {
     test(`saves and replaces answers at ${width}px`, async ({ page }, testInfo) => {
-      // Given: an authenticated reader with an owned question bank.
+      // Given: the anonymous local owner with a synthetic question bank.
       await page.setViewportSize({ width, height: 900 })
       await page.goto("http://127.0.0.1:4173/interviews/study-fixture")
       await expect(page.getByRole("heading", { name: "Shape your reading" })).toBeVisible()

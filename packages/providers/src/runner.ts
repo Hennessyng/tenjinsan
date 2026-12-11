@@ -67,7 +67,7 @@ export class ProviderRunner {
         )
           throw new ProviderError("input-limit")
         const attempts = execution.listAttempts(job.runId)
-        const feedback = preparedSchemaRepair({
+        const repair = preparedSchemaRepair({
           execution,
           attempts,
           schema: stage.schema,
@@ -79,7 +79,7 @@ export class ProviderRunner {
           instruction: stage.instruction,
           schema,
           signal: stage.signal ?? new AbortController().signal,
-          ...(feedback ? { schemaRepair: feedback } : {}),
+          ...(repair ? { schemaRepair: repair } : {}),
         }
         const { request, blocks, strategy } = await prepareStageRequest({
           sourceCharacterLimit: run.budget.maxSourceCharacters,
@@ -170,12 +170,11 @@ export class ProviderRunner {
               receipt.code === "rate-limited" || receipt.code === "unavailable",
             )
           case "output": {
-            const validation = validateStageOutput({
+            const { parsed, repair } = validateStageOutput({
               schema: stage.schema,
               wireSchema: schema,
               text: receipt.text,
             })
-            const parsed = validation.parsed
             if (parsed.success) {
               if (this.options.storage.liveStudyGuard.target)
                 this.options.storage.liveStudyGuard.used()
@@ -202,10 +201,7 @@ export class ProviderRunner {
                 ...(this.options.capacity ? { capacity: this.options.capacity } : {}),
               },
               approved: approvedBlocks,
-              request: {
-                ...requestInput,
-                ...(validation.repair ? { schemaRepair: validation.repair } : {}),
-              },
+              request: { ...requestInput, ...(repair ? { schemaRepair: repair } : {}) },
               measure: (request) => measureRequest(request, adapter),
             })
             const prepared = execution.reserveAttempt({
@@ -232,11 +228,7 @@ export class ProviderRunner {
         execution.getJob(job.id)?.cancellationRequested
       )
         return execution.cancelClaimedJob(lease())
-      if (error instanceof ProviderError) {
-        if (execution.getJob(job.id)?.cancellationRequested)
-          return execution.cancelClaimedJob(lease())
-        return fail(error.code)
-      }
+      if (error instanceof ProviderError) return fail(error.code)
       throw error
     }
   }

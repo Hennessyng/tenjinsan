@@ -1,17 +1,14 @@
 import { mkdir } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
 import { interviewFixture } from "@reading-studio/server/interview-fixture"
+import { anonymousLocal } from "./anonymous-local.ts"
 
 test.describe("interview", () => {
   let fixture: Awaited<ReturnType<typeof interviewFixture>>
   test.beforeEach(async ({ page }) => {
     fixture = await interviewFixture()
     await mkdir(".omo/evidence/reading-studio/task-16", { recursive: true })
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.goto(`${fixture.origin}/interviews/study-fixture`)
+    await anonymousLocal(page, fixture, "/interviews/study-fixture")
   })
   test.afterEach(async () => fixture.close())
 

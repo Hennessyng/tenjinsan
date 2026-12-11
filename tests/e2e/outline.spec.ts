@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
+import { anonymousLocal, foreignFeatureStudy } from "./anonymous-local.ts"
 import { briefFixture } from "./brief-fixture.ts"
 
 test.describe("themed outline", () => {
@@ -28,11 +29,7 @@ test.describe("themed outline", () => {
       action: "approve",
     })
     await mkdir(".omo/evidence/reading-studio/task-18", { recursive: true })
-    await page.goto(`${fixture.origin}/login`)
-    await page.getByLabel("Email").fill(fixture.credentials.email)
-    await page.getByLabel("Password").fill(fixture.credentials.password)
-    await page.getByRole("button", { name: "Log in" }).click()
-    await page.goto(`${fixture.origin}/briefs/study-fixture`)
+    await anonymousLocal(page, fixture, "/briefs/study-fixture")
     await page.getByRole("link", { name: "Study outline" }).click()
   })
   test.afterEach(async () => fixture.close())
@@ -137,8 +134,12 @@ test.describe("themed outline", () => {
     expect((await page.request.get(`${fixture.origin}/outlines/other-study`)).status()).toBe(404)
     const anonymous = await browser.newContext()
     expect((await anonymous.request.get(`${fixture.origin}/outlines/study-fixture`)).status()).toBe(
-      401,
+      200,
     )
+    const foreignStudy = foreignFeatureStudy(fixture)
+    expect(
+      (await anonymous.request.get(`${fixture.origin}/outlines/${foreignStudy}`)).status(),
+    ).toBe(404)
     await anonymous.close()
   })
 

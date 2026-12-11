@@ -1,3 +1,4 @@
+export { AnalysisPurposeError } from "./analysis-purpose-job.ts"
 export { isAnalysisPurposeFailure } from "./analysis-purpose-mutations.ts"
 export {
   AuthStorage,
@@ -24,15 +25,25 @@ export {
 export type { ExecutionRepository } from "./execution.ts"
 export type { ReserveAttemptResult } from "./execution-inputs.ts"
 export { FullBookExecutionError, FullBookLease } from "./full-book-execution-contract.ts"
-export { fullBookNativeReleased, fullBookNativeScope } from "./full-book-release.ts"
+export {
+  fullBookNativeCompatible,
+  fullBookNativeReleased,
+  fullBookNativeScope,
+} from "./full-book-release.ts"
 export type { InterviewRepository } from "./interviews.ts"
 export { deleteLibraryItem } from "./library-deletion.ts"
-export { configuredLiveStudyTarget, LiveStudyGuardError } from "./live-study-contract.ts"
+export {
+  configuredLiveStudyTarget,
+  LiveStudyGuardError,
+  LiveStudyTarget,
+} from "./live-study-contract.ts"
 export { maintenanceStatus, recoverMaintenance, withMaintenance } from "./maintenance.ts"
 export type { OutlineRepository } from "./outlines.ts"
 export type { ReviewRepository } from "./reviews.ts"
 export {
+  APP_RPC_FRAME_VERSION,
   type PreparedRpcFrame,
+  RpcFrameError,
   RpcFrameWriter,
   rpcFrameObservation,
   serializeRpcFrame,

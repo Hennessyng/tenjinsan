@@ -85,7 +85,7 @@ function UnknownDecision({
 }
 
 export function JobEntry({ job, busy, onAction }: Props): ReactElement {
-  const { t, locale } = useLanguage()
+  const { t } = useLanguage()
   const active = job.state === "queued" || job.state === "running" || job.state === "paused"
   const stateKey = stateLabels[job.state]
   const stageKey = stageLabels[job.stage]
@@ -101,6 +101,13 @@ export function JobEntry({ job, busy, onAction }: Props): ReactElement {
         <h3 id={`job-${job.id}`}>
           {stage} · {state}
         </h3>
+        {job.processingStep && <p>{t(`jobs.processing.${job.processingStep}`)}</p>}
+        {job.processingStrategy && <p>{t(`jobs.strategy.${job.processingStrategy}`)}</p>}
+        {job.semanticSupport && (
+          <p role={job.semanticSupport === "attention" ? "status" : undefined}>
+            {t(`jobs.semantic.${job.semanticSupport}`)}
+          </p>
+        )}
         <p className="metadata">
           {t("jobs.meta.study")} <code>{job.studyId}</code>
           <br />
@@ -132,6 +139,7 @@ export function JobEntry({ job, busy, onAction }: Props): ReactElement {
         <p>
           {t("jobs.budget", {
             setup: job.callBudgetRemaining,
+            limit: job.callBudgetLimit,
             run: job.runBudgetRemaining,
             retries: job.retryRemaining,
           })}
@@ -150,28 +158,30 @@ export function JobEntry({ job, busy, onAction }: Props): ReactElement {
             {t("jobs.pauseReason")} {job.reason}
           </p>
         )}
-        {job.explanation && (
-          <p role="status">
-            {job.explanation} {t("jobs.trace")} <code>{job.trace_id}</code>
-          </p>
+        {job.retired ? (
+          <p role="status">{t("jobs.retired")}</p>
+        ) : (
+          job.explanation && (
+            <p role="status">
+              {job.explanation} {t("jobs.trace")} <code>{job.trace_id}</code>
+            </p>
+          )
         )}
         {job.cancellationRequested && job.state === "running" && (
           <p role="status">{t("jobs.cancelRequested")}</p>
         )}
-        {job.unknownAttemptId ? (
+        {job.retired ? null : job.unknownAttemptId ? (
           <div className="job-unknown">
             <h4>{t("jobs.unknown.title")}</h4>
             <p>{t("jobs.unknown.body")}</p>
             <div className="job-decisions">
               <UnknownDecision job={job} busy={busy} onAction={onAction} choice="stop-approved" />
-              {!job.retired && (
-                <UnknownDecision
-                  job={job}
-                  busy={busy || job.callBudgetRemaining === 0 || job.runBudgetRemaining === 0}
-                  onAction={onAction}
-                  choice="retry-approved"
-                />
-              )}
+              <UnknownDecision
+                job={job}
+                busy={busy || job.callBudgetRemaining === 0 || job.runBudgetRemaining === 0}
+                onAction={onAction}
+                choice="retry-approved"
+              />
             </div>
           </div>
         ) : (
@@ -212,9 +222,10 @@ export function JobEntry({ job, busy, onAction }: Props): ReactElement {
         )}
         <nav className="job-links" aria-label={t("jobs.links.aria")}>
           <a href={`/revisions/${job.studyId}`}>{t("jobs.links.study")}</a>
-          <a href={`/interviews/${job.studyId}?lang=${locale}`}>{t("jobs.links.interview")}</a>
           <a href={`/sources/${job.sourceRevisionId}`}>{t("jobs.links.source")}</a>
-          <a href={`/sources/${job.sourceRevisionId}/setup`}>{t("jobs.links.setup")}</a>
+          {!job.retired && (
+            <a href={`/sources/${job.sourceRevisionId}/setup`}>{t("jobs.links.setup")}</a>
+          )}
           <a href={`/briefs/${job.studyId}`}>{t("jobs.links.brief")}</a>
           <a href={`/outlines/${job.studyId}`}>{t("jobs.links.outline")}</a>
           <a href={`/publications/${job.studyId}`}>{t("jobs.links.publication")}</a>

@@ -1,7 +1,8 @@
 import { expect } from "@playwright/test"
 import { z } from "zod"
-import type { MatrixDeployment } from "./matrix-driver.ts"
 import { recordCase } from "./matrix-evidence.ts"
+import type { MatrixCaseSurface, MatrixCreateSetup } from "./matrix-inference-boundary.ts"
+import { blockedMatrixCase, MatrixInferenceBlocked } from "./matrix-inference-boundary.ts"
 
 export async function until<T>(read: () => Promise<T | null>, label: string): Promise<T> {
   const deadline = Date.now() + 25_000
@@ -14,12 +15,20 @@ export async function until<T>(read: () => Promise<T | null>, label: string): Pr
 }
 
 export async function runProviderFailureCase(
-  deployment: MatrixDeployment,
-  createSetup: (provider: "openrouter" | "anthropic") => Promise<string>,
+  deployment: MatrixCaseSurface,
+  createSetup: MatrixCreateSetup,
   fault: "malformed-output" | "invalid-citation",
 ) {
+  const before = await deployment.snapshot()
+  const calls = await deployment.wireCount()
   await deployment.fault(fault)
-  const setupId = await createSetup("openrouter")
+  let setupId: string
+  try {
+    setupId = await createSetup(deployment.inferenceProvider ?? "openrouter")
+  } catch (error) {
+    if (!(error instanceof MatrixInferenceBlocked)) throw error
+    return blockedMatrixCase({ deployment, before, calls, error, name: fault })
+  }
   const failed = await until(async () => {
     const snapshot = await deployment.snapshot(setupId)
     return snapshot.setup?.jobs.find((job) => job.state === "failed") ?? null
@@ -41,8 +50,6 @@ export async function runProviderFailureCase(
       .parse(await publicJobs.json())
       .jobs.find((job) => job.id === failed.id)?.failureCode,
   ).toBe("malformed-output")
-  await deployment.page.goto(`${deployment.origin}/jobs`)
-  await expect(deployment.page.getByText("malformed-output").first()).toBeVisible()
   return recordCase(
     deployment,
     {

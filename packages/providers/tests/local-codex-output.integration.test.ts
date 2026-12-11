@@ -14,6 +14,7 @@ const final: Event = { text: '{"answer":"final"}', phase: "final_answer" }
 const commentary: Event = { text: "Progress commentary", phase: "commentary" }
 const partial: Event = { text: '{"answer":', phase: "partial_answer" }
 const legacy: Event = { text: '{"answer":"legacy"}', phase: null }
+
 it.each([
   { name: "commentary after final", items: [final, commentary], expected: final.text },
   { name: "partial after final", items: [final, partial], expected: final.text },
@@ -44,23 +45,30 @@ it.each([
     expected: final.text,
   },
 ])("uses terminal answer semantics for $name", async ({ items, expected }) => {
+  // Given
   const { session, request } = await given({ items })
-  expect(await dispatchLocalCodex(session, request, () => undefined)).toMatchObject({
+  // When
+  const result = await dispatchLocalCodex(session, request, () => undefined)
+  // Then
+  expect(result).toMatchObject({
     kind: "output",
     text: expected,
     outputFormat: "app-validated-json",
   })
 })
+
 it("keeps the final answer when notifications arrive before turn/start acknowledgement", async () => {
+  // Given
   const { session, request } = await given({
     acknowledgeLast: true,
     items: [final, commentary, { text: "Other turn", turnId: "other-turn" }],
   })
-  expect(await dispatchLocalCodex(session, request, () => undefined)).toMatchObject({
-    kind: "output",
-    text: final.text,
-  })
+  // When
+  const result = await dispatchLocalCodex(session, request, () => undefined)
+  // Then
+  expect(result).toMatchObject({ kind: "output", text: final.text })
 })
+
 it.each([
   { label: "plain JSON", text: '{"answer":"ok"}', syntaxInvalid: false, valid: true },
   {
@@ -98,8 +106,11 @@ it.each([
 ])(
   "preserves $label bytes and validates without lossy cleanup",
   async ({ text, syntaxInvalid, valid }) => {
+    // Given
     const { session, request } = await given({ items: [legacy, { text, phase: "final_answer" }] })
+    // When
     const receipt = await dispatchLocalCodex(session, request, () => undefined)
+    // Then
     if (receipt.kind !== "output") throw new TypeError("Expected synthetic output")
     expect(receipt.text).toBe(text)
     const checked = validateStageOutput({ schema, wireSchema, text: receipt.text })
@@ -109,21 +120,30 @@ it.each([
     )
   },
 )
+
 it("does not treat a closed stream with a final item but no terminal event as received output", async () => {
+  // Given
   const { session, request } = await given({ closeWithoutTerminal: true, items: [final] })
+  // When / Then
   await expect(dispatchLocalCodex(session, request, () => undefined)).rejects.toMatchObject({
     code: "outcome-unknown",
   })
 })
+
 it.each(["final_answer", "future_phase"])(
   "preserves the byte cap for oversized %s output",
   async (phase) => {
-    const { session, request } = await given({ items: [{ text: "x".repeat(128001), phase }] })
+    // Given
+    const { session, request } = await given({
+      items: [{ text: "x".repeat(128001), phase }],
+    })
+    // When / Then
     await expect(dispatchLocalCodex(session, request, () => undefined)).rejects.toMatchObject({
       code: "outcome-unknown",
     })
   },
 )
+
 it.each([
   { phase: "future_phase", acknowledgeLast: false, prefix: [final], suffix: [] },
   { phase: "future_phase", acknowledgeLast: true, prefix: [final], suffix: [] },
@@ -133,11 +153,14 @@ it.each([
 ])(
   "reports unsupported phase as protocol error only after the correlated terminal event: %j",
   async ({ phase, acknowledgeLast, prefix, suffix }) => {
+    // Given
     const { session, request } = await given({
       acknowledgeLast,
       items: [...prefix, { text: "PRIVATE_PROTOCOL_TEXT", phase }, ...suffix],
     })
+    // When
     const result = await dispatchLocalCodex(session, request, () => undefined)
+    // Then
     expect(result).toEqual({
       kind: "error",
       code: "protocol-error",
@@ -156,22 +179,27 @@ it.each([
     expect(JSON.stringify(result)).not.toContain("PRIVATE_PROTOCOL_TEXT")
   },
 )
+
 it("retains unknown outcome if unsupported phase is followed by stream loss", async () => {
+  // Given
   const { session, request } = await given({
     closeWithoutTerminal: true,
     items: [{ text: "synthetic", phase: "future_phase" }],
   })
+  // When / Then
   await expect(dispatchLocalCodex(session, request, () => undefined)).rejects.toMatchObject({
     code: "outcome-unknown",
   })
 })
+
 it("ignores an unsupported phase from a different turn before acknowledgement", async () => {
+  // Given
   const { session, request } = await given({
     acknowledgeLast: true,
     items: [final, { text: "synthetic", phase: "future_phase", turnId: "other-turn" }],
   })
-  expect(await dispatchLocalCodex(session, request, () => undefined)).toMatchObject({
-    kind: "output",
-    text: final.text,
-  })
+  // When
+  const result = await dispatchLocalCodex(session, request, () => undefined)
+  // Then
+  expect(result).toMatchObject({ kind: "output", text: final.text })
 })
