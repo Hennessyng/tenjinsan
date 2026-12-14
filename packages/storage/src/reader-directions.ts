@@ -58,6 +58,23 @@ export function validateDirections(rows: readonly unknown[]) {
   }
 }
 
+function directionBinding(scope: Digest, revision: number) {
+  return contentDigest(JSON.stringify([scope, revision]))
+}
+
+export function currentDirection(context: StorageContext, setup: string, binding: Digest) {
+  const heads = context.sqlite
+    .prepare(
+      `SELECT scope, MAX(revision) AS revision FROM reader_directions
+       WHERE setup_id=? AND decision='save' GROUP BY scope`,
+    )
+    .all(setup)
+  return heads.some((row) => {
+    const head = Direction.pick({ scope: true, revision: true }).safeParse(row)
+    return head.success && directionBinding(head.data.scope, head.data.revision) === binding
+  })
+}
+
 export class ReaderDirections {
   constructor(private readonly context: StorageContext) {}
 
@@ -86,13 +103,16 @@ export class ReaderDirections {
     }
     const saved = Direction.optional().parse(rows.at(-1))
     let revision = saved?.revision ?? 0
+    let choiceRevision = 0
     let answer = saved?.choice ?? null
-    const binding = () => contentDigest(JSON.stringify([scope, revision]))
+    const binding = () => directionBinding(scope, revision)
     let unknown = 0
     for (const row of rows) {
       const entry = Direction.parse(row)
-      if (entry.decision === "save")
+      if (entry.decision === "save") {
+        choiceRevision = entry.revision
         unknown = ["unsure", "skip"].includes(entry.choice) ? unknown + 1 : 0
+      }
     }
     const decision = command.kind === "custom" ? "save" : command.kind
     if (command.kind !== "open") {
@@ -110,6 +130,7 @@ export class ReaderDirections {
         )
         .run(setup, scope, revision, decision, answer)
       if (!write.changes) return stale
+      if (decision === "save") choiceRevision = revision
     }
     const choice = Choice.safeParse(answer).data ?? null
     const route = !choice || unknown ? [] : [...evidence.chapters]
@@ -118,6 +139,7 @@ export class ReaderDirections {
     return {
       status: 200,
       binding: binding(),
+      choiceBinding: directionBinding(scope, choiceRevision),
       lastDecision: decision === "open" ? (saved?.decision ?? null) : decision,
       custom: answer?.startsWith(localPrefix) ? answer.slice(localPrefix.length) : null,
       step: unknown === 1 ? "outcome" : unknown === 2 ? "wait" : "choose",

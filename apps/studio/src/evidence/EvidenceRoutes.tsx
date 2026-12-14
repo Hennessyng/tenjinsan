@@ -14,7 +14,8 @@ import { EvidenceValues } from "./EvidenceValues.tsx"
 import "./review-room.css"
 
 export function EvidenceRoutes(): ReactElement {
-  const { t } = useLanguage()
+  const { t, locale } = useLanguage()
+  const ja = locale === "ja"
   const [, , study, lesson] = window.location.pathname.split("/")
   const endpoint = `/api/evidence/${encodeURIComponent(study ?? "")}/${encodeURIComponent(lesson ?? "")}`
   const [state, setState] = useState<Evidence | null>(null)
@@ -88,7 +89,7 @@ export function EvidenceRoutes(): ReactElement {
         )}
       </SourceFrame>
     )
-  const { view } = state
+  const { view, direction } = state
   const { draft, privacy } = view
   return (
     <SourceFrame>
@@ -117,6 +118,41 @@ export function EvidenceRoutes(): ReactElement {
           <br />
           {t("evidence.report")} {view.reportHash}
         </p>
+        {draft.directionBinding && draft.directionBinding !== direction?.binding && (
+          <p role="alert">
+            {ja
+              ? "読み方を再確認してください。以前の図は再承認できません。"
+              : "Recheck your saved route. The previous diagram cannot be approved again."}
+          </p>
+        )}
+        {direction && (
+          <section className="review-paper direction-proposal">
+            <h2>{direction.title[locale]}</h2>
+            {direction.excerpts.map((text, i) => (
+              <blockquote key={i === 0 ? "first" : "second"} dir="auto">
+                {text}
+              </blockquote>
+            ))}
+            {direction.binding === draft.directionBinding ? (
+              <p role="status">{ja ? "下書きに追加済み" : "Added to draft"}</p>
+            ) : (
+              <>
+                <p>
+                  {ja
+                    ? "保存した読み方に沿い、原文の2箇所から図を作ります。以前の図は置き換わり、内容とプライバシーの再確認が必要です。AIには送信しません。"
+                    : "Use these passages from your saved route. This replaces any previous route diagram and resets meaning and privacy checks. Nothing is sent to AI."}
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => act({ action: "propose-direction", binding: direction.binding })}
+                >
+                  {ja ? "図を下書きに追加" : "Use saved route in draft"}
+                </button>
+              </>
+            )}
+          </section>
+        )}
         <section className="review-paper" aria-label={t("evidence.sourceAria")}>
           <EvidenceSources value={state} />
           <BookDiscovery

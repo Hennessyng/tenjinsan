@@ -1,6 +1,13 @@
 import { z } from "zod"
 
 export const EvidenceState = z.object({
+  direction: z
+    .object({
+      binding: z.string(),
+      title: z.object({ en: z.string(), ja: z.string() }),
+      excerpts: z.array(z.string()).length(2),
+    })
+    .nullable(),
   setupId: z.string(),
   view: z.object({
     draft: z.object({
@@ -9,6 +16,7 @@ export const EvidenceState = z.object({
       lessonRevisionId: z.string(),
       projectionHash: z.string(),
       keepPrivate: z.boolean(),
+      directionBinding: z.string().optional(),
       semantic: z.array(
         z.object({
           category: z.enum(["support", "qualification", "translation", "visual"]),
@@ -33,6 +41,7 @@ export const EvidenceState = z.object({
 export const LatestLesson = z.object({ lessonId: z.string() })
 export type Evidence = z.infer<typeof EvidenceState>
 export type EvidenceAction =
+  | { readonly action: "propose-direction"; readonly binding: string }
   | {
       readonly action: "propose-graph"
       readonly passage: string

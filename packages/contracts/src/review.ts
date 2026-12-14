@@ -16,6 +16,7 @@ export const EvidenceDraft = z
     id: Text,
     lessonRevisionId: LessonRevisionId,
     studyId: StudyId,
+    directionBinding: Digest.optional(),
     projection: PublicationProjection,
     projectionHash: Digest,
     semantic: z.array(SemanticDecision).length(4).readonly(),

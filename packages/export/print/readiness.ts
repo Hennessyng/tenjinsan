@@ -1,5 +1,6 @@
 import {
   type Bilingual,
+  evidenceCaptionIndex,
   type Practice,
   PublicationRevision,
   practiceTeachingStates,
@@ -82,7 +83,7 @@ export function printReadiness(input: unknown, document: PrintDocument) {
     for (const scene of section.scenes) {
       pair(`#scene-${scene.id} > h3`, scene.title)
       for (const [i, link] of scene.links?.entries() ?? []) {
-        const edge = `#edge-${scene.id}-${i}`
+        const edge = `#edge-${scene.id}-${evidenceCaptionIndex(scene, i)}`
         requireNode(`${edge}[data-evidence-edge="${link.type}"]`)
         pair(`${edge} > .pair`, link.qualification)
         requireNode(`${edge} a[href="#note-${scene.id}-${i}"]`)
