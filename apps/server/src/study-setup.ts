@@ -35,6 +35,7 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
   configureSetupReadApi(app, sources, {
     ...helpers,
     knowledge: options.storage?.knowledge,
+    commitments: options.storage?.fullBookConsent,
     savedDecision: (setup, grantId, context) => {
       const saved = savedSetupDecision(options.storage, setup, grantId)
       const refusal = saved.reviewRequired ? null : subscriptionSendRefusal(context, options, setup)
@@ -119,6 +120,12 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
         processing: {
           inferencePolicyVersion: LOCAL_CHATGPT_INFERENCE_POLICY,
           preprocessingVersion: "batched-room-5",
+          ...(!parsed.data.purpose &&
+          options.bookMapCapacity?.evidenceScope?.kind === "synthetic-offline" &&
+          options.bookMapCapacity.grouping === "adjacent-headings-1" &&
+          source.normalization.coverage === "complete"
+            ? { grouping: options.bookMapCapacity.grouping }
+            : {}),
           synthesisVersion: BATCHED_VERIFICATION_VERSION,
           capacityId: options.bookMapCapacity?.id ?? "unverified",
         },

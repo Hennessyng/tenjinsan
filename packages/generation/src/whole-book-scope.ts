@@ -67,7 +67,39 @@ export function wholeBookGroups(
       ],
     }
   }
-  return groups
+  const version = setup.analysis.processing?.grouping
+  if (!version) return groups
+  const parents = new Set(groups.map((group) => group.parentId))
+  const packed: ChapterGroup[] = []
+  for (let index = 0; index < groups.length; index++) {
+    const first = groups[index]
+    const second = groups[index + 1]
+    if (!first) throw new TypeError("Missing source group")
+    if (
+      !second ||
+      first.level === null ||
+      first.level !== second.level ||
+      first.parentId !== second.parentId ||
+      parents.has(first.id) ||
+      parents.has(second.id) ||
+      first.ranges[0]?.resourcePath !== second.ranges[0]?.resourcePath
+    ) {
+      packed.push(first)
+      continue
+    }
+    const ranges = [...first.ranges, ...second.ranges]
+    const id = contentDigest(JSON.stringify([version, first.id, second.id, ranges]))
+    packed.push({
+      id: `group-${id}`,
+      title: `${first.title} / ${second.title}`,
+      provenance: "heading",
+      level: first.level,
+      parentId: first.parentId,
+      ranges,
+    })
+    index++
+  }
+  return packed
 }
 
 export function splitSource(range: SourceWindow, limit: number): readonly SourceWindow[] {

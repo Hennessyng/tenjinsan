@@ -29,6 +29,7 @@ export const AnalysisCacheInput = z
     processing: z
       .strictObject({
         preprocessingVersion: Text,
+        grouping: z.literal("adjacent-headings-1").optional(),
         synthesisVersion: Text,
         capacityId: Text,
         inferencePolicyVersion: Text.optional(),
@@ -81,6 +82,7 @@ export function analysisCacheKey(input: AnalysisCacheInput): Digest {
               input.processing.preprocessingVersion,
               input.processing.synthesisVersion,
               input.processing.capacityId,
+              ...(input.processing.grouping ? [["grouping", input.processing.grouping]] : []),
               ...(input.processing.inferencePolicyVersion
                 ? [input.processing.inferencePolicyVersion]
                 : []),

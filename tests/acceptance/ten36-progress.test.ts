@@ -2,9 +2,25 @@ import { createApp } from "@reading-studio/server/app"
 import { openStorage } from "@reading-studio/storage"
 import { expect, it } from "vitest"
 import { z } from "zod"
+import { sourceUsage } from "../../apps/server/src/local-comparison.ts"
 import { primaryStatus, readingProgress } from "../../packages/generation/src/reading-progress.ts"
 import { importBook, inventory, RulesAdapter } from "./ten28-book.ts"
 import { exerciseNormalV4 } from "./ten29/normal-v4-fixture.ts"
+
+it("subtracts held calls once and treats uncertain and shared reservations as subsets", () => {
+  const usage = sourceUsage({
+    spent: 7,
+    held: 3,
+    pending: 2,
+    unknown: 1,
+    usageUnknown: 4,
+    awaitingOwner: 1,
+    activeConsents: 1,
+    sourceVersion: 2,
+    shared: { kind: "live", reserved_total: 5, total_limit: 20 },
+  })
+  expect(usage).toMatchObject({ headroom: 10, sharedReserved: 5, ceiling: 20 })
+})
 
 it.each(["interrupt", "correct", "wrong"] as const)(
   "counts primary ranges once across verification and %s synthesis",
@@ -72,6 +88,20 @@ it.each(["interrupt", "correct", "wrong"] as const)(
         })
         const path = `/api/reading-progress/${fixture.normalization.id}/${run.setup.id}`
         const before = reopened.counts()
+        const setupUrl = `/api/study-setup/${fixture.normalization.id}`
+        const overview = await app.request(setupUrl)
+        const spent = before.attempts
+        expect(spent).toBeGreaterThan(0)
+        expect(await overview.json()).toMatchObject({
+          comparison: {
+            usage: {
+              spent,
+              held: 0,
+              unknown: scenario === "interrupt" ? 1 : 0,
+              headroom: 64 - spent,
+            },
+          },
+        })
         const response = await app.request(path)
         expect(response.status).toBe(200)
         const saved: unknown = await response.json()
@@ -96,6 +126,25 @@ it.each(["interrupt", "correct", "wrong"] as const)(
             ranges: [{ block: 1, start: 0, end: inventory[index]?.length }],
             notes: part.status === "complete" ? expect.arrayContaining([expect.any(String)]) : [],
           })),
+        })
+        const captured = z.object({ threadId: z.string().min(1) }).passthrough()
+        const serialized = run.native.slice(0, 4).map((turn) => {
+          const { threadId, ...input } = captured.parse(turn)
+          const bytes = Buffer.byteLength(JSON.stringify(input))
+          const sessionBytes = Buffer.byteLength(JSON.stringify({ threadId })) - 1
+          expect(Buffer.byteLength(JSON.stringify(turn))).toBe(bytes + sessionBytes)
+          return bytes
+        })
+        expect(plan.bytes).toEqual(serialized)
+        expect(run.review).toMatchObject({
+          comparison: {
+            dispatch: false,
+            envelopes: {
+              map: { count: 4, max: Math.max(...plan.bytes) },
+              omission: { count: 4, max: expect.any(Number) },
+              findings: { count: 4, max: expect.any(Number) },
+            },
+          },
         })
         expect(await (await app.request(path)).json()).toEqual(saved)
         expect(reopened.counts()).toEqual(before)

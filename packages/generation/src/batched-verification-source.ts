@@ -6,10 +6,10 @@ import {
 import { reviewedSourceBlocks } from "@reading-studio/providers"
 import type { BatchExecution } from "./batched-verification-request.ts"
 
-export function batchSources(execution: BatchExecution) {
+export function batchSources(execution: Omit<BatchExecution, "capacity">) {
   return reviewedSourceBlocks(execution.setup, execution.normalization)
 }
-export function batchOriginals(execution: BatchExecution) {
+export function batchOriginals(execution: Omit<BatchExecution, "capacity">) {
   return batchSources(execution)
     .filter((block) => block.end > block.start)
     .map((block) =>

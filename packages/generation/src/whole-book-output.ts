@@ -2,6 +2,7 @@ import {
   ChapterOutput,
   type ChapterPartMap,
   ContentId,
+  chapterFindings,
   type MappedFinding,
   SourceSpan,
   type FoundationStatement as Statement,
@@ -45,7 +46,11 @@ export function linkedStatement(input: {
       citation.start - range.start,
       citation.end - range.start,
     )
-    if (!originalFragment.isWellFormed()) throw new BookMapError("invalid-citation")
+    if (
+      !originalFragment.isWellFormed() ||
+      (input.setup.analysis.processing?.grouping && !originalFragment.trim())
+    )
+      throw new BookMapError("invalid-citation")
     return SourceSpan.parse({
       ...citation,
       editionId: input.editionId,
@@ -74,7 +79,7 @@ export function linkChapter(input: {
     })
   if (input.output.claimStatus === "no-claim" && input.output.claims.length > 0)
     throw new BookMapError("invalid-citation")
-  return {
+  const map = {
     partId: input.partId,
     groupId: input.groupId,
     complete: input.output.complete,
@@ -92,6 +97,41 @@ export function linkChapter(input: {
       link(item, "uncertainty", index),
     ),
   }
+  if (input.setup.analysis.processing?.grouping && map.complete)
+    requireSectionSupport(input.ranges, map)
+  return map
+}
+
+function requireSectionSupport(ranges: readonly SourceWindow[], map: ChapterPartMap) {
+  const spans = chapterFindings(map).flatMap((finding) => finding.sources)
+  let needsBody = false
+  let bodyCited = false
+  for (const range of ranges) {
+    const cited = spans.some(
+      (span) =>
+        span.resourcePath === range.resourcePath &&
+        span.blockId === range.blockId &&
+        span.start >= range.start &&
+        span.end <= range.end &&
+        span.originalFragment.trim().length > 0,
+    )
+    if (range.heading) {
+      if (!cited || (needsBody && !bodyCited)) throw new BookMapError("invalid-citation")
+      needsBody = false
+      bodyCited = false
+    } else if (range.text.trim()) {
+      if (range.start > 0 && !cited) throw new BookMapError("invalid-citation")
+      needsBody = true
+      bodyCited ||= cited
+    }
+  }
+  if (needsBody && !bodyCited) throw new BookMapError("invalid-citation")
+}
+
+export function mapInstruction(setup: StudySetupRevision) {
+  return setup.analysis.processing?.grouping
+    ? `${wholeBookInstructions.map} Cite each heading, plus nonblank body evidence in each supplied section with prose, including each continued range. Cite only the supplied offsets.`
+    : wholeBookInstructions.map
 }
 
 export const wholeBookInstructions = {

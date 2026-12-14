@@ -57,6 +57,16 @@ export const StudySetupRevision = z
   .superRefine((setup, ctx) => {
     const reserve = setup.batchedVerificationReserve,
       processing = setup.analysis.processing
+    if (
+      processing?.grouping &&
+      (setup.analysis.purpose ||
+        setup.analysis.provider !== "chatgpt-subscription" ||
+        setup.analysis.analysisPromptVersion !== "whole-book-2" ||
+        setup.analysis.analysisSchemaVersion !== "whole-book-2" ||
+        processing.preprocessingVersion !== "batched-room-5" ||
+        processing.synthesisVersion !== BATCHED_VERIFICATION_VERSION)
+    )
+      ctx.addIssue({ code: "custom", message: "unsupported grouping context" })
     if (!reserve && !processing?.batchReserveId) return
     if (
       !reserve ||
