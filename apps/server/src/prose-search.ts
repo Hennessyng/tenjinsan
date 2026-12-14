@@ -9,7 +9,7 @@ import type { reviewedSourceBlocks } from "@reading-studio/providers"
 import { z } from "zod"
 import { contextWeights, indexCounts, limits } from "./sparse-context.ts"
 
-export const recipe = "prose-context-4/nfkc-ja-bigram/sentence-512/adjacent-36-ppmi-8-top16"
+export const recipe = "prose-context-5/nfkc-ja-bigram/sentence-512/adjacent-36-ppmi-8-top16"
 const offset = z.number().int().min(0).max(4095).default(0)
 const mode = z.enum(["lexical", "vector", "hybrid"]).default("hybrid")
 export const searchText = z.string().trim().min(1).max(256)
@@ -131,10 +131,15 @@ export function buildIndex(rows: Rows, counts = indexCounts()): Index | null {
 
 function relation({ fragment, ...row }: Rows[number]) {
   if (fragment) return []
+  const wording = fold(row.text)
   if (
-    /[「」“”"]|\b(no|not|never|says?|claims?|reports?|according|denies|if|unless)\b|という|ではない/iu.test(
-      row.text,
-    )
+    /[「」『』“”"'‘’:,;、()]|という|ではない|によれば|によると|かもしれ|とされ|と述べ|とは限ら|だろう|ならば/u.test(
+      wording,
+    ) ||
+    /\b(no|not|never|says?|said|claims?|reports?|according|denies|if|unless|argues?|suggests?|believes?|may|might|possibly|perhaps|and|or|but|he|she|they|it|them|this|that)\b/u.test(
+      wording,
+    ) ||
+    wording.match(/\b(?:means|supports|qualifies|contradicts)\b|とは/gu)?.length !== 1
   )
     return []
   const match =
@@ -142,6 +147,8 @@ function relation({ fragment, ...row }: Rows[number]) {
       row.text,
     )
   if (!match?.[1] || !match[2] || !match[3]) return []
+  if (!match[1].trim() || !match[3].trim() || fold(match[1].trim()) === fold(match[3].trim()))
+    return []
   const verb = fold(match[2].trim())
   const type = verb === "means" || verb === "とは" ? "defines" : verb
   return [{ from: match[1], to: match[3], type, evidence: row, layer: "source-pattern" }]
