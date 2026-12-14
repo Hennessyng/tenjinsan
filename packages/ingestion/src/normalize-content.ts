@@ -45,13 +45,16 @@ export function originalProse(root: XmlNode) {
     if (node.uri !== XHTML || blocked.has(node.name)) return
     if (node.attributes.get("role") === "doc-pagebreak") return
     if (node.attributes.get(`${EPUB}|type`)?.split(/\s+/u).includes("pagebreak")) return
+    const boundary = boundaries.has(node.name) || node.attributes.has("id")
+    if (boundary || node.name === "br") pieces.push(" ")
     for (const item of node.children) {
       if (typeof item === "string") pieces.push(item)
       else collect(item)
     }
+    if (boundary) pieces.push(" ")
   }
   for (const body of children(root, "body")) collect(body)
-  return pieces.join("").replace(/\s+/gu, "")
+  return pieces.join("").replace(/\s+/gu, " ").trim()
 }
 
 export function chapterContent(root: XmlNode, image: (src: string | undefined) => void) {

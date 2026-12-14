@@ -13,7 +13,29 @@ import { z } from "zod"
 
 // Stored setups may still carry a historical scope kind; review displays it unchanged.
 const Scope = z.enum(["whole-document", "all-main-chapters", "partial"])
+const count = z.number().int().nonnegative()
+const Estimate = z.object({ windows: count, attempts: count, shortfall: count })
+const Losses = z.object({
+  dispatch: z.literal(false),
+  coverage: z.enum(["complete", "partial"]),
+  omissions: count,
+  images: count,
+  excluded: count,
+  losses: count,
+})
+export const Comparison = z.discriminatedUnion("kind", [
+  Losses.extend({ kind: z.literal("unavailable") }),
+  Losses.extend({
+    kind: z.literal("minimum"),
+    groups: count,
+    bytes: count,
+    ceiling: count,
+    separate: Estimate,
+    combined: Estimate,
+  }),
+])
 export const SetupChoices = z.object({
+  comparison: Comparison.optional(),
   normalization: NormalizationRevision,
   choices: z.array(
     z.object({
@@ -26,6 +48,7 @@ export const SetupChoices = z.object({
   deployment: z.enum(["local", "hosted"]).optional(),
 })
 export const SetupReview = z.object({
+  comparison: Comparison.optional(),
   setup: z.object({
     id: z.string(),
     analysis: z.object({

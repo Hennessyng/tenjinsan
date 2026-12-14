@@ -70,6 +70,20 @@ it("shows a persistent local recovery pause without Send in both languages", asy
       page.getByRole("button", { name: "Select study", exact: true }).click(),
     ])
     const study = `studyId=${book.setup.studyId}&editionId=${book.setup.editionId}`
+    for (const lang of ["en", "ja"]) {
+      await page.goto(`${origin}/sources/${book.normalization.id}/setup?${study}&lang=${lang}`)
+      const comparison = page.locator(".local-comparison")
+      await comparison.locator("summary").press("Enter")
+      const loss = comparison.getByRole("note")
+      expect(await loss.textContent()).toContain(
+        lang === "ja" ? "画像の出現 1 回" : "Image occurrences: 1",
+      )
+      for (const width of [375, 768, 1280]) {
+        await page.setViewportSize({ width, height: 900 })
+        await loss.evaluate((el) => el.scrollIntoView({ block: "center" }))
+        await page.screenshot({ path: join(root, `loss-${lang}-${width}.png`) })
+      }
+    }
     await page.goto(`${path}?${study}&lang=en`)
     const field = page.locator('textarea[name="text"]')
     await field.fill("Check the label")

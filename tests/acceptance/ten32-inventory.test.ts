@@ -1,6 +1,7 @@
 import { assertNever } from "@reading-studio/contracts"
 import { wholeBookFeasibility } from "@reading-studio/generation"
 import { afterEach, expect, it, vi } from "vitest"
+import { localComparison } from "../../apps/server/src/local-comparison.ts"
 import { preparationInventory } from "../../apps/server/src/preparation-inventory.ts"
 import { preparationReview } from "../../apps/server/src/study-preparation.ts"
 import {
@@ -15,9 +16,79 @@ import { importBook } from "./ten28-book.ts"
 import { corpus, extract, formats, render } from "./ten29/corpus-support.ts"
 import inventory from "./ten29/inventory.json"
 import { persistedSource } from "./ten29/persisted-source.ts"
+import { discoveryApp } from "./ten38-library.ts"
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+it.each(["epub", "docx"] as const)("flags a merged word boundary in %s", async (format) => {
+  const parts = ["now here", "二", "三", "四"].map((text, i) => ({ id: String(i), text }))
+  const bytes = await render({ id: "words", parts }, format)
+  expect((await extract(bytes, format)).normalization.coverage).toBe("complete")
+  if (format === "epub") {
+    const original = epub.normalizeEpub
+    vi.spyOn(epub, "normalizeEpub").mockImplementation(async (file) => {
+      const source = await original(file)
+      return {
+        ...source,
+        chapters: source.chapters.map((c) => ({
+          ...c,
+          blocks: c.blocks.map((b) => ({ ...b, text: b.text.replace("now here", "nowhere") })),
+        })),
+      }
+    })
+  } else {
+    const original = docx.normalizeDocx
+    vi.spyOn(docx, "normalizeDocx").mockImplementation(async (file) => {
+      const source = await original(file)
+      return {
+        ...source,
+        chapters: source.chapters.map((c) => ({
+          ...c,
+          blocks: c.blocks.map((b) => ({ ...b, text: b.text.replace("now here", "nowhere") })),
+        })),
+      }
+    })
+  }
+  const { normalization } = await extract(bytes, format)
+  expect(normalization.coverage).toBe("partial")
+  expect(normalization.omissions).toMatchObject([{ reason: "missing-content" }])
+})
+
+it("compares extracted text on the ordinary Setup response without route capacity", async () => {
+  const book = await importBook("image")
+  try {
+    const app = discoveryApp(book.storage)
+    const url = `http://127.0.0.1:8787/api/study-setup/${book.normalization.id}`
+    const expected = {
+      dispatch: false,
+      coverage: "partial",
+      omissions: 1,
+      images: 1,
+      groups: 4,
+      separate: { windows: 4, attempts: 40, shortfall: 0 },
+      combined: { windows: 1, attempts: 22, shortfall: 0 },
+    }
+    for (const path of [url, `${url}/${book.setup.id}`]) {
+      const response = await app.request(path)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ comparison: expected })
+    }
+    const denied = await discoveryApp(book.storage, "other-owner").request(url)
+    expect(denied.status).toBe(404)
+    const send = await app.request(`${url}/${book.setup.id}`, {
+      method: "POST",
+      headers: { origin: "http://127.0.0.1:8787", "content-type": "application/json" },
+      body: JSON.stringify({ decision: "send" }),
+    })
+    expect(send.status).toBe(422)
+    expect(await send.json()).toMatchObject({ coverage: { transmission: "not-sent" } })
+    expect(book.storage.counts()).toMatchObject({ grants: 0, jobs: 0, attempts: 0 })
+    expect(bookFixtureTurns(book)).toEqual([])
+  } finally {
+    await book.close()
+  }
 })
 
 it("blocks unmapped inventory rather than throwing or dropping a source", async () => {
@@ -33,6 +104,29 @@ it("blocks unmapped inventory rather than throwing or dropping a source", async 
     if (plan.kind !== "ready") throw new TypeError("Missing synthetic plan")
     const stale = { ...book.normalization, resources: book.normalization.resources.slice(1) }
     expect(preparationInventory(stale, plan)).toBeNull()
+  } finally {
+    await book.close()
+  }
+})
+
+it("counts escaped UTF-8 once and refuses oversized estimates without a partial total", async () => {
+  const book = await importBook()
+  try {
+    const source = book.normalization
+    const first = source.resources[0]
+    if (first?.status !== "included") throw new TypeError("Missing example")
+    const measure = (text: string) =>
+      localComparison({
+        ...source,
+        resources: [{ ...first, blocks: first.blocks.map((block) => ({ ...block, text })) }],
+      })
+    expect(measure('森"'.repeat(60_000))).toMatchObject({
+      bytes: 300_000,
+      combined: { windows: 10, attempts: 76, shortfall: 12 },
+    })
+    const large = measure("x".repeat(2_097_153))
+    expect(large.kind).toBe("unavailable")
+    expect(large).not.toHaveProperty("combined")
   } finally {
     await book.close()
   }
