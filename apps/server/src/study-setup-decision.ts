@@ -63,6 +63,12 @@ export function configureSetupDecision(
       if (error instanceof LiveStudyGuardError) return unavailable()
       throw error
     }
+    const blocked = () => {
+      if (options.storage?.knowledge.pending(setup.id)) return true
+      if (!source.normalization.assets?.length) return false
+      return options.storage?.knowledge.status(context.get("ownerId"), setup.id)?.state !== "open"
+    }
+    if (blocked()) return unavailable()
     const existing = sources.getGrant(`grant-${setup.id}`)
     const respond = (grantId: string) =>
       setupDecisionResponse(context, {
@@ -101,7 +107,7 @@ export function configureSetupDecision(
         return respond(existing.id)
       }
     }
-    if (sources.getLatestSetup(setup.studyId)?.id !== setup.id) return unavailable()
+    if (blocked() || sources.getLatestSetup(setup.studyId)?.id !== setup.id) return unavailable()
     const installationId =
       sources.getInstallation(source.study.ownerId) ??
       sources.createInstallation({ id: randomUUID(), ownerId: source.study.ownerId })

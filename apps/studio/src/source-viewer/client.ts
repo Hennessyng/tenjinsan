@@ -46,7 +46,10 @@ export async function sourceRequest<T>(
 ): Promise<T> {
   const response = await fetch(path, { credentials: "same-origin", cache: "no-store", signal })
   if (!response.ok) {
-    throw new SourceRequestError(response.status)
+    const detail = z
+      .object({ error: z.string() })
+      .safeParse(await response.json().catch(() => null))
+    throw new SourceRequestError(response.status, null, detail.success ? detail.data.error : null)
   }
   return schema.parse(await response.json())
 }

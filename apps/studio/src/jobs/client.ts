@@ -5,6 +5,7 @@ export const JobStatus = z.strictObject({
   id: z.string(),
   studyId: z.string(),
   sourceRevisionId: z.string(),
+  checkedReader: z.literal(true).optional(),
   setupRevisionId: z.string(),
   inputRevisionId: z.string(),
   stage: z.string(),

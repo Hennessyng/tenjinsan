@@ -1,0 +1,92 @@
+.source-app :is(.reading-direction, .book-discovery) {
+  box-sizing: border-box;
+  max-inline-size: var(--reading-width);
+  background: var(--color-paper-raised);
+  color: var(--color-ink);
+  margin-block: var(--space-4);
+  padding: var(--space-4);
+  border-block-start: var(--rule) solid var(--color-line);
+  overflow-wrap: anywhere;
+  line-height: var(--line-height);
+}
+.source-app :is(.reading-direction, .book-discovery) summary {
+  cursor: pointer;
+  color: var(--color-green);
+  font-weight: 700;
+}
+.source-app :is(.reading-direction, .book-discovery) :is(form, fieldset, nav) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  margin-block: var(--space-4);
+  padding: 0;
+  border: none;
+}
+.source-app :is(.reading-direction, .book-discovery) button,
+.source-app .book-discovery input {
+  font: inherit;
+  color: inherit;
+  background: var(--color-paper);
+  padding: var(--space-2) var(--space-3);
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  border: var(--rule) solid var(--color-line);
+  white-space: normal;
+}
+.source-app .book-discovery label {
+  flex: 1 1 var(--chapter-width);
+  min-inline-size: 0;
+}
+.source-app .book-discovery input {
+  inline-size: 100%;
+}
+.source-app :is(.reading-direction, .book-discovery) button:enabled:hover,
+.source-app .reading-direction button[aria-pressed="true"] {
+  cursor: pointer;
+  background: var(--color-green-soft);
+}
+.source-app :is(.reading-direction, .book-discovery) :focus-visible {
+  outline: var(--focus-width) solid var(--color-focus);
+  outline-offset: var(--space-1);
+}
+.source-app .book-discovery li {
+  margin-block: var(--space-6);
+}
+.source-app .book-discovery li button {
+  display: block;
+  margin-block-start: var(--space-2);
+}
+.source-app .reading-direction form label {
+  flex: 1 1 var(--chapter-width);
+  min-inline-size: 0;
+}
+.source-app .reading-direction textarea {
+  box-sizing: border-box;
+  inline-size: 100%;
+  font: inherit;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  border: var(--rule) solid var(--color-ink);
+}
+.source-app .reading-direction [data-reading-view] {
+  margin: var(--space-4) 0;
+}
+.source-app .reading-direction [data-reading-view] ol {
+  display: grid;
+  padding: 0;
+  gap: var(--space-2);
+  list-style-position: inside;
+}
+.source-app .reading-direction [data-reading-view="comparison"] ol {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--chapter-width)), 1fr));
+}
+.source-app .reading-direction [data-reading-view] li {
+  background: var(--color-paper);
+  padding: var(--space-3);
+  min-inline-size: 0;
+}
+.source-app .reading-direction [data-reading-view] blockquote {
+  margin: var(--space-2) 0;
+}

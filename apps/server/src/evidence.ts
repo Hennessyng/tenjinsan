@@ -21,6 +21,7 @@ import {
 } from "@reading-studio/studio/evidence"
 import type { Context, Hono } from "hono"
 import { z } from "zod"
+import { graphProposal, Proposal } from "./graph-proposal.ts"
 import type { AppEnvironment } from "./middleware/access.ts"
 
 export function configureEvidence(app: Hono<AppEnvironment>, storage: Storage) {
@@ -94,6 +95,7 @@ export function configureEvidence(app: Hono<AppEnvironment>, storage: Storage) {
     try {
       const view = openEvidenceReview(storage, lesson.id)
       const state = (current: typeof view) => ({
+        setupId: lesson.setupRevisionId,
         view: current,
         references,
         entries: projectedStrings(current.draft.projection),
@@ -126,15 +128,29 @@ export function configureEvidence(app: Hono<AppEnvironment>, storage: Storage) {
         return json
           ? context.json({ error: "Method not allowed" }, 405)
           : context.text("Method not allowed", 405)
-      const action = EvidenceAction.safeParse(
-        json ? await context.req.json() : await context.req.parseBody({ all: true }),
-      )
-      if (!action.success || action.data.action === "correct")
+      const raw: unknown = json
+        ? await context.req.json()
+        : await context.req.parseBody({ all: true })
+      const proposal = json ? Proposal.safeParse(raw) : null
+      const action = EvidenceAction.safeParse(raw)
+      if (!proposal?.success && (!action.success || action.data.action === "correct"))
         return json
           ? context.json({ error: "Invalid review action" }, 422)
           : context.html(evidencePage(view, true, { references, locale }), 422)
       try {
-        changeEvidenceReview(storage, lesson.id, action.data)
+        if (proposal?.success) {
+          const projection = graphProposal(
+            storage,
+            { owner: context.get("ownerId"), lesson, draft: view.draft },
+            proposal.data,
+          )
+          if (!projection) throw new ContractBoundaryError("missing exact graph source")
+          changeEvidenceReview(storage, lesson.id, {
+            action: "correct",
+            expectedId: proposal.data.expectedId,
+            projection,
+          })
+        } else if (action.success) changeEvidenceReview(storage, lesson.id, action.data)
       } catch (error) {
         if (error instanceof ContractBoundaryError || error instanceof z.ZodError)
           return json

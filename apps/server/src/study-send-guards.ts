@@ -7,7 +7,11 @@ import {
   sameSubscriptionDestination,
 } from "@reading-studio/contracts"
 import { translate } from "@reading-studio/contracts/i18n"
-import { ProviderError, requireInferenceReview } from "@reading-studio/providers"
+import {
+  matchesDeclaredResources,
+  ProviderError,
+  requireInferenceReview,
+} from "@reading-studio/providers"
 import { LiveStudyGuardError } from "@reading-studio/storage"
 import { setupResult } from "@reading-studio/studio/study-setup"
 import type { Context } from "hono"
@@ -76,7 +80,10 @@ export async function checkSetupSend(
       : context.html(
           setupResult({
             title: translate(locale, "setup.unavailable"),
-            message: translate(locale, "setup.schedulingBlocked", { code }),
+            message:
+              code === "epub-inventory"
+                ? translate(locale, "setup.epubInventory")
+                : translate(locale, "setup.schedulingBlocked", { code }),
             revision: input.setup.analysis.normalizationRevisionId,
             locale,
           }),
@@ -84,6 +91,16 @@ export async function checkSetupSend(
         ),
   })
   try {
+    const existing = options.sources.getGrant(`grant-${input.setup.id}`)
+    if (
+      !matchesDeclaredResources(
+        options.sources,
+        input.setup,
+        input.normalization,
+        existing?.kind === "active" ? "existing-grant" : "require-proof",
+      )
+    )
+      return refuse("epub-inventory", 409)
     if (
       isSubscriptionProvider(input.setup.analysis.provider) &&
       input.setup.analysis.destination?.executionPolicy !== "tool-managed-v1"

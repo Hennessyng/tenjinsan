@@ -1,8 +1,11 @@
-import { LessonRevision } from "@reading-studio/contracts"
+import { contentDigest, LessonRevision } from "@reading-studio/contracts"
 import { fixtureOutlineProvider } from "@reading-studio/generation/outline"
 import { interviewFixture } from "./interview-fixture.ts"
 
-export async function evidenceFixture(options?: Parameters<typeof interviewFixture>[0]) {
+export async function evidenceFixture(
+  options?: Parameters<typeof interviewFixture>[0],
+  sceneExamples?: (sourceId: string) => readonly unknown[],
+) {
   const fixture = await interviewFixture(options)
   const { storage } = fixture
   const initialAnalysis = storage.workflow.getAnalysis(fixture.definition.analysisRevisionId)
@@ -61,13 +64,16 @@ export async function evidenceFixture(options?: Parameters<typeof interviewFixtu
       sources: analysis.claims.flatMap((claim) => claim.sources),
       limitations: [],
     },
-    sections: outline.content.sections.map((section) => ({
+    sections: outline.content.sections.map((section, index) => ({
       id: section.id,
       title: section.title,
       content: { en: "Ask Mira Canarystone what they heard.", ja: "何を聞いたか相手に尋ねる。" },
       attribution: { kind: "interpretation", sources: section.sources },
       reviewerFlags: [],
       scenes: [
+        ...(index === 0 && sceneExamples
+          ? sceneExamples(contentDigest(JSON.stringify(section.sources[0])))
+          : []),
         {
           id: `scene-${section.id}`,
           kind: "comparison",

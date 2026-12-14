@@ -26,6 +26,7 @@
   padding-bottom: var(--space-4);
 }
 .source-app main {
+  container-type: inline-size;
   padding-block: var(--space-8);
 }
 .source-app h1 {
@@ -76,6 +77,7 @@
   max-width: 46rem;
   border-top: var(--space-1) solid var(--color-green);
 }
+.source-app article [tabindex="-1"],
 .source-app p,
 .source-app li,
 .source-app code {
@@ -102,6 +104,8 @@
   color: var(--color-ink);
 }
 .source-app small {
+  letter-spacing: normal;
+  line-height: var(--line-height);
   display: block;
   font-size: 0.75rem;
   color: var(--color-muted);
@@ -117,7 +121,7 @@
   border-top: 1px solid var(--color-line);
   font-size: 1rem;
 }
-@media (max-width: 768px) {
+@container (max-width: 768px) {
   .source-app .reader {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-6);

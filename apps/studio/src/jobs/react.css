@@ -24,7 +24,6 @@
 .source-app .job-entry article {
   max-inline-size: none;
   border: 1px solid var(--color-line);
-  border-top: var(--space-1) solid var(--color-green);
 }
 .source-app .job-entry h3 {
   font: 400 1.5rem / 1.4 var(--font-display-en);
@@ -93,6 +92,53 @@
 .source-app .job-unknown {
   border-top: 1px solid var(--color-line);
   padding-block: var(--space-4);
+}
+.source-app .primary-progress,
+.source-app .checked-reader {
+  max-inline-size: var(--reading-width, 46rem);
+  margin-block: var(--space-6);
+  padding: var(--space-4);
+  background: var(--color-paper-raised);
+  overflow-wrap: anywhere;
+}
+.source-app .primary-progress summary,
+.source-app .checked-reader summary {
+  color: var(--color-green);
+  cursor: pointer;
+  padding-block: var(--space-2);
+}
+.source-app .checked-reader > summary {
+  font: 400 1.5rem / 1.4 var(--font-display-en);
+}
+.source-app .checked-reader summary:hover {
+  color: var(--color-ink);
+  text-decoration: underline;
+}
+.source-app .checked-reader summary:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: var(--space-1);
+}
+.source-app .checked-reader ol {
+  padding-inline-start: var(--space-6);
+}
+.source-app .checked-reader li {
+  border-block-start: 1px solid var(--color-line);
+  padding-block: var(--space-4);
+}
+.source-app .checked-reader li p,
+.source-app .checked-reader blockquote {
+  margin: 0;
+  white-space: pre-wrap;
+  font: 400 1.125rem / 1.65 var(--font-display-en);
+}
+.source-app .checked-reader figure {
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  background: var(--color-paper);
+}
+.source-app .checked-reader figcaption {
+  margin-block-start: var(--space-2);
+  font-size: 0.75rem;
 }
 @media (max-width: 768px) {
   .source-app .job-entry article {

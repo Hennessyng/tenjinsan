@@ -16,6 +16,7 @@
   overflow-wrap: anywhere;
 }
 .source-app .setup select,
+.source-app .recovery-panel textarea,
 .source-app .setup input[type="number"],
 .source-app .setup button {
   font: inherit;
@@ -27,6 +28,20 @@
 }
 .source-app .setup select {
   width: 100%;
+}
+.source-app .setup.recovery-panel form label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  text-align: start;
+}
+.source-app .setup.recovery-panel textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--space-16);
+  text-align: start;
+  border-color: var(--color-ink);
+  resize: vertical;
 }
 .source-app .setup input[type="number"] {
   display: block;
