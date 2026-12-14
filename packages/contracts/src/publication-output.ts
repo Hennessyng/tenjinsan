@@ -6,7 +6,7 @@ import { PublicationRevision } from "./publication.ts"
 import { EvidenceView } from "./review.ts"
 
 // Bump when either output's composition, validation or rendering changes.
-export const PUBLICATION_RENDERER = "html-print-pdf-fixed-ui-ten19-4"
+export const PUBLICATION_RENDERER = "html-print-pdf-numbered-sources-5"
 export { DEFAULT_EXPORT_UI, ExportUi } from "./export-ui.ts"
 export const PublicationSnapshot = z
   .strictObject({

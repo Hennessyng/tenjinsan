@@ -134,7 +134,7 @@ export function requiredTeachingStates(scene: SceneContent): readonly TeachingSt
 }
 export function evidenceCaptionIndex(scene: SceneSpec, index: number) {
   const link = scene.links?.[index]
-  if (scene.kind !== "comparison" || !link) return index
+  if (!link || (scene.kind !== "comparison" && link.type !== "next-step")) return index
   return (
     scene.links?.findIndex(
       (other) =>
@@ -150,8 +150,14 @@ export const SceneSpec = SceneContent.superRefine((scene, ctx) => {
   if (scene.links) {
     const ids = requiredTeachingStates({ ...scene, practice: [] }).map((s) => s.id.split(":")[2])
     const covered = new Set<string>()
+    let step = 0
     for (const [i, link] of scene.links.entries()) {
-      const ordered = ids[i] === link.from && ids[i + 1] === link.to
+      const caption = evidenceCaptionIndex(scene, i)
+      const additional = link.type === "next-step" && caption === i - 1
+      const ordered = additional
+        ? scene.links[caption]?.sourceId !== link.sourceId
+        : ids[step] === link.from && ids[step + 1] === link.to
+      if (!additional) step++
       const valid =
         (scene.kind === "layered-diagram" && ["supports", "qualifies"].includes(link.type)) ||
         (scene.kind === "comparison" && link.type === "contrasts") ||

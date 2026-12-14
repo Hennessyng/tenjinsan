@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -14,9 +14,10 @@ import { bookFixtureTurns } from "../../apps/worker/tests/book-map-route-fixture
 import { importBook, inventory, RulesAdapter } from "../acceptance/ten28-book.ts"
 import { exerciseNormalV4 } from "../acceptance/ten29/normal-v4-fixture.ts"
 import { authoredLesson } from "../acceptance/ten43-lesson.ts"
+import { downloadPair } from "./ten43-downloads.ts"
 
 const origin = "http://127.0.0.1:8787"
-it("keeps approved paired exports separate across an explicit change of direction", async () => {
+async function handoff(release: boolean) {
   const root = await mkdtemp(join(tmpdir(), "ten43-"))
   console.info("Direction captures", root)
   const book = await importBook()
@@ -60,7 +61,13 @@ it("keeps approved paired exports separate across an explicit change of directio
       if (url.origin !== origin) return route.abort()
       const local =
         request.method() === "POST" &&
-        ["/api/library-selection", `/api${evidence}`].includes(url.pathname)
+        ([
+          "/api/library-selection",
+          `/api${evidence}`,
+          publication,
+          `/api/discovery/${result.setup.id}`,
+        ].includes(url.pathname) ||
+          url.pathname.startsWith(`${publication}/outputs/`))
       if (request.method() !== "GET" && !local) return route.abort()
       const response = await app.request(url.href, {
         headers: { ...(await request.allHeaders()), origin },
@@ -85,18 +92,38 @@ it("keeps approved paired exports separate across an explicit change of directio
     await page.goto(origin + evidence)
     await page.locator(".review-stamp").waitFor()
     expect(await page.locator(".direction-proposal button").count()).toBe(0)
+    if (release) {
+      const panel = page.locator(".book-discovery")
+      await panel.locator("summary").press("Enter")
+      await panel.getByRole("searchbox").fill("coastal")
+      await panel.getByRole("searchbox").press("Enter")
+      await panel.locator("li").filter({ hasText: inventory[1] }).getByRole("button").click()
+      const related = panel.locator("li").filter({ hasText: inventory[3] })
+      await related.locator("a").press("Enter")
+      expect(await page.locator("mark").textContent()).toBe(inventory[3])
+      await page.goBack()
+      await panel.locator("li").first().waitFor()
+      expect(storage.reviews.current(lesson.id)?.directionBinding).toBeUndefined()
+    }
     const snapshots = []
     const refuseRender = async (id: string) => {
       const queued = storage.publicationOutputs.outputs(id)
-      expect(queued.map((output) => output.state)).toEqual(["queued", "queued"])
+      const expected = release ? "released" : "queued"
+      expect(queued.map((output) => output.state)).toEqual([expected, expected])
       const denied = await post(`${publication}/outputs/${id}`, {})
       expect(denied.status).toBe(409)
       expect(await denied.json()).toEqual({ error: "Stale approval" })
       expect(storage.publicationOutputs.outputs(id)).toEqual(queued)
       for (const output of queued) {
         const download = await app.request(`${origin}/publication-artifacts/${output.id}`)
-        expect(download.status).toBe(409)
-        expect(download.headers.has("content-disposition")).toBe(false)
+        expect(download.status).toBe(release ? 200 : 409)
+        expect(download.headers.has("content-disposition")).toBe(release)
+        if (release) {
+          expect(download.headers.get("x-publication-state")).toBe("stale")
+          const saved = storage.publicationOutputs.download(output.id)
+          const bytes = Buffer.from(await download.arrayBuffer())
+          expect(bytes.equals(saved ?? Buffer.alloc(0))).toBe(true)
+        }
       }
     }
     for (const choice of ["order", "compare"]) {
@@ -145,7 +172,12 @@ it("keeps approved paired exports separate across an explicit change of directio
         .waitFor()
       const reviewed = storage.reviews.current(lesson.id)
       if (!reviewed) throw new TypeError("Missing reviewed draft")
-      expect((await publish(reviewed.id)).status).toBe(200)
+      if (release) {
+        await page.goto(`${origin}/publications/${lesson.studyId}?lang=en`)
+        await page.locator("#export-ui").selectOption("en+ja")
+        await page.getByRole("button", { name: "Publish", exact: true }).click()
+        await page.getByRole("button", { name: "Generate approved files" }).waitFor()
+      } else expect((await publish(reviewed.id)).status).toBe(200)
       const snapshot = storage.publicationOutputs.list(lesson.studyId)[0]
       if (!snapshot) throw new TypeError("Missing approved snapshot")
       expect(storage.publicationOutputs.current(snapshot)).toBe(true)
@@ -161,10 +193,17 @@ it("keeps approved paired exports separate across an explicit change of directio
         expect((await publish(reviewed.id)).status).toBe(200)
         expect(storage.publicationOutputs.list(lesson.studyId)).toHaveLength(snapshots.length)
       }
-      const html = await exportHtml(snapshot.publication, undefined, "en+ja")
       const file = join(root, `${choice}.pdf`)
-      await writeFile(join(root, `${choice}.html`), html)
-      await writeFile(file, await exportPdf(snapshot.publication, { ui: "en+ja" }))
+      const web = join(root, `${choice}.html`)
+      if (release) {
+        expect(snapshot.exportUi).toBe("en+ja")
+        expect(snapshot.publication.projectionHash).toBe(reviewed.projectionHash)
+        await downloadPair({ page, browser, book, root, order, id: snapshot.publication.id })
+      } else {
+        await writeFile(web, await exportHtml(snapshot.publication, undefined, "en+ja"))
+        await writeFile(file, await exportPdf(snapshot.publication, { ui: "en+ja" }))
+      }
+      const html = await readFile(web, "utf8")
       const pdf = await promisify(execFile)("pdftotext", [file, "-"])
       if (!order) {
         expect(html.match(/data-evidence-edge="contrasts"/gu)).toHaveLength(1)
@@ -200,4 +239,6 @@ it("keeps approved paired exports separate across an explicit change of directio
     await browser.close()
     await book.close()
   }
-}, 120000)
+}
+
+it.each([false, true])("keeps reviewed revisions separate, downloads=%s", handoff, 120000)

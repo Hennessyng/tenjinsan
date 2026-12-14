@@ -118,7 +118,7 @@ export function directionScene(storage: Storage, lesson: LessonRevision, draft: 
     const common = { id: "direction-reading", title, practice: [] }
     const scene = compare
       ? { ...common, kind: "comparison", variants: nodes, links }
-      : { ...common, kind: "annotated-process", steps: nodes, loop: false, links: links.slice(1) }
+      : { ...common, kind: "annotated-process", steps: nodes, loop: false, links }
     const projection = PublicationProjection.parse({
       ...draft.projection,
       sections: draft.projection.sections.map((s) => {

@@ -15,8 +15,8 @@ function locales(ui: ExportUi): readonly UiLocale[] {
   }
 }
 
-export function fixedUi(key: CatalogKey, ui: ExportUi) {
-  return html`${locales(ui).map((locale, index) => html`${index ? " / " : ""}<span data-ui-copy lang="${locale}">${translate(locale, key)}</span>`)}`
+export function fixedUi(key: CatalogKey, ui: ExportUi, ordinal?: number) {
+  return html`${locales(ui).map((locale, index) => html`${index ? " / " : ""}<span data-ui-copy lang="${locale}">${translate(locale, key)}${ordinal ? ` ${ordinal}` : ""}</span>`)}`
 }
 
 export function fixedUiBlock(key: CatalogKey, ui: ExportUi) {
