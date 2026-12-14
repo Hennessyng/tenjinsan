@@ -24,6 +24,7 @@ function currentLesson(storage: Storage, input: unknown) {
   const lesson = storage.workflow.getLesson(id)
   if (
     !lesson ||
+    storage.knowledge.pending(lesson.setupRevisionId) ||
     storage.reviews.latestLessonId(lesson.studyId) !== id ||
     !storage.outlines.approved(lesson.outlineRevisionId)
   )

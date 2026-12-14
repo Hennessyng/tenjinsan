@@ -5,6 +5,7 @@ import {
   requiredTeachingStates,
 } from "@reading-studio/contracts"
 import {
+  evidenceReturns,
   fixedUi,
   pairedLabel,
   pairedText,
@@ -50,7 +51,8 @@ export async function exportPrint(
       .pair-label { break-inside: avoid; break-after: avoid; page-break-inside: avoid; page-break-after: avoid; }
       .chapter > .pair, .scene > figure, .practice > [data-scenario], .sources > section > ol > li:first-child { break-before: avoid; page-break-before: avoid; }
       figure, .practice, .states > li, blockquote { break-inside: avoid; }
-      .chapter, #print-questions, #print-sources { break-before: page; }
+.chapter, #print-questions, #print-sources { break-before: page; }
+[data-evidence-edge] { break-inside: avoid; page-break-inside: avoid; }
     }</style>${assets.head}</head><body><main class="print-document" data-print-document>
     <h1 class="pair-label">${pairedLabel(projection.title)}</h1>
     ${projection.sections.map(
@@ -75,7 +77,7 @@ export async function exportPrint(
         : html``
     }
      <section id="print-sources" class="sources"><h2>${fixedUi("export.sources", choice)}</h2>
-      ${projection.sections.map((section) => html`<section id="sources-${section.id}"><h3 class="pair-label">${pairedLabel(section.heading)}</h3><ol>${section.sourceNotes.map((note) => html`<li data-source="${section.id}:${note.id}"><h4 class="pair-label">${pairedLabel(note.title)}</h4><p class="locator">${note.locator}</p>${note.quotation ? html`<blockquote>${note.quotation}</blockquote>` : html``}${pairedText(note.note)}</li>`)}</ol></section>`)}
+       ${projection.sections.map((section) => html`<section id="sources-${section.id}"><h3 class="pair-label">${pairedLabel(section.heading)}</h3><ol>${section.sourceNotes.map((note) => html`<li data-source="${section.id}:${note.id}">${evidenceReturns(section.scenes, note.id)}<h4 class="pair-label">${pairedLabel(note.title)}</h4><p class="locator">${note.locator}</p>${note.quotation ? html`<blockquote>${note.quotation}</blockquote>` : html``}${pairedText(note.note)}</li>`)}</ol></section>`)}
     </section>${assets.content}</main></body></html>`
   return (await document).toString()
 }

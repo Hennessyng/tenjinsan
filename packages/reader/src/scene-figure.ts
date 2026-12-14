@@ -5,7 +5,7 @@ import {
   type SceneSpec,
 } from "@reading-studio/contracts"
 import { html } from "hono/html"
-import { pairedLabel } from "./primitives.ts"
+import { pairedLabel, pairedText } from "./primitives.ts"
 import { spatialFigure } from "./spatial-figure.ts"
 import { fixedUi, fixedUiBlock, fixedUiText } from "./ui.ts"
 
@@ -14,6 +14,18 @@ function drawing(scene: SceneSpec, count: number) {
   const marks = Array.from({ length: count }, (_, index) => index)
   switch (scene.kind) {
     case "layered-diagram":
+      if (scene.links) {
+        return {
+          height: count * 64,
+          marks: html`${scene.links.map((edge, i, links) => {
+            const y = (id: string) => 32 + scene.layers.findIndex((item) => item.id === id) * 64
+            const start = y(edge.from)
+            const end = y(edge.to)
+            const lane = 112 + (i * 176) / links.length
+            return html`<path d="M88 ${start} H${lane} V${end} H92 m8 -8 l-8 8 l8 8"/>`
+          })}${marks.map((i) => html`<g><circle data-scene-mark cx="64" cy="${32 + i * 64}" r="24"/><text x="64" y="${32 + i * 64}">${i + 1}</text></g>`)}`,
+        }
+      }
       return {
         height: count * 64 + 64,
         marks: marks.map(
@@ -60,6 +72,25 @@ function drawing(scene: SceneSpec, count: number) {
   }
 }
 
+export function evidenceReturns(scenes: readonly SceneSpec[], noteId: string) {
+  return scenes.map((scene) =>
+    scene.links?.map((link, i) =>
+      link.sourceId === noteId
+        ? html`<a id="note-${scene.id}-${i}" href="#edge-${scene.id}-${i}" class="pair-label">${pairedLabel(scene.title)}</a>`
+        : html``,
+    ),
+  )
+}
+
+const labels = {
+  qualifies: { en: "qualifies", ja: "適用範囲を限定" },
+  supports: { en: "supports", ja: "裏付ける" },
+  "claimed-cause": { en: "may cause (author’s claim)", ja: "原因の可能性（著者の主張）" },
+  contrasts: { en: "compared with", ja: "比較対象" },
+  precedes: { en: "comes before", ja: "時系列で先行" },
+  "next-step": { en: "suggested next step", ja: "次の行動の提案" },
+}
+
 export function sceneFigure(scene: SceneSpec, staticOnly = false, ui: ExportUi = "en+ja") {
   if (scene.kind === "perspective-3d" || scene.kind === "spatial-layers-3d")
     return spatialFigure(scene, staticOnly, ui)
@@ -91,5 +122,15 @@ export function sceneFigure(scene: SceneSpec, staticOnly = false, ui: ExportUi =
       <div class="scene-actions">${states.map((state, index) => html`<button type="button" data-select-state="${state.id}" aria-pressed="false">${index + 1}. <span class="pair-label">${pairedLabel(state.label)}</span></button>`)}</div>
     </fieldset>`
     }
-  </figure>`
+  </figure>${scene.links?.map((link, i) => {
+    const from = states.find((state) => state.id.endsWith(`:${link.from}`))
+    const to = states.find((state) => state.id.endsWith(`:${link.to}`))
+    if (!from || !to) throw new TypeError("Missing visual state")
+    return html`<aside class="caption" data-evidence-edge="${link.type}" id="edge-${scene.id}-${i}" tabindex="-1">
+      <a href="#state-${from.id}" class="pair-label">${pairedLabel(from.label)}</a>
+      <strong class="pair-label">${pairedLabel(labels[link.type])}</strong>
+      <a href="#state-${to.id}" class="pair-label">${pairedLabel(to.label)}</a>
+      ${pairedText(link.qualification)}
+      <a href="#note-${scene.id}-${i}">${fixedUi("reader.sectionSources", ui)}</a></aside>`
+  })}`
 }
