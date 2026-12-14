@@ -120,7 +120,7 @@ export class WholeBookContext {
   }
 
   id(kind: string, index = 0): string {
-    return `wb-${contentDigest(JSON.stringify([this.setup.id, this.grantId, this.key, kind, index]))}`
+    return wholeBookJobId(this, kind, index)
   }
   job(kind: string, index = 0) {
     return this.authority.storage.execution.getJob(this.id(kind, index))
@@ -202,22 +202,39 @@ export class WholeBookContext {
     readonly inputCoverage?: NonNullable<ProviderReceipt["inputCoverage"]>
   } | null {
     const job = this.job(kind, index)
-    if (job?.state !== "completed") return null
-    const attempt = this.authority.storage.execution.listAttempts(job.runId).at(-1)
-    const receipt = attempt ? this.authority.storage.execution.getAttemptReceipt(attempt.id) : null
-    if (!receipt) throw new BookMapError("missing-receipt")
-    const result = ProviderReceipt.parse(JSON.parse(new TextDecoder().decode(receipt)))
-    if (result.kind !== "output") throw new BookMapError("missing-receipt")
-    const data = schema.parse(JSON.parse(result.text))
-    if (contentDigest(JSON.stringify(data)) !== job.resultHash)
-      throw new BookMapError("missing-receipt")
-    return {
-      data,
-      ...(result.processingStrategy ? { strategy: result.processingStrategy } : {}),
-      ...(result.verificationTarget ? { verificationTarget: result.verificationTarget } : {}),
-      ...(result.batchTarget ? { batchTarget: result.batchTarget } : {}),
-      ...(result.batchManifestHash ? { batchManifestHash: result.batchManifestHash } : {}),
-      ...(result.inputCoverage ? { inputCoverage: result.inputCoverage } : {}),
-    }
+    return savedOutput(this.authority.storage.execution, job, schema)
+  }
+}
+
+export function wholeBookJobId(
+  binding: Pick<WholeBookContext, "setup" | "grantId" | "key">,
+  kind: string,
+  index: number,
+) {
+  const key = [binding.setup.id, binding.grantId, binding.key, kind, index]
+  return `wb-${contentDigest(JSON.stringify(key))}`
+}
+
+export function savedOutput<T extends z.ZodType>(
+  execution: ProviderAuthority["storage"]["execution"],
+  job: Job | null,
+  schema: T,
+) {
+  if (job?.state !== "completed") return null
+  const attempt = execution.listAttempts(job.runId).at(-1)
+  const receipt = attempt ? execution.getAttemptReceipt(attempt.id) : null
+  if (!receipt) throw new BookMapError("missing-receipt")
+  const result = ProviderReceipt.parse(JSON.parse(new TextDecoder().decode(receipt)))
+  if (result.kind !== "output") throw new BookMapError("missing-receipt")
+  const data = schema.parse(JSON.parse(result.text))
+  if (contentDigest(JSON.stringify(data)) !== job.resultHash)
+    throw new BookMapError("missing-receipt")
+  return {
+    data,
+    ...(result.processingStrategy ? { strategy: result.processingStrategy } : {}),
+    ...(result.verificationTarget ? { verificationTarget: result.verificationTarget } : {}),
+    ...(result.batchTarget ? { batchTarget: result.batchTarget } : {}),
+    ...(result.batchManifestHash ? { batchManifestHash: result.batchManifestHash } : {}),
+    ...(result.inputCoverage ? { inputCoverage: result.inputCoverage } : {}),
   }
 }

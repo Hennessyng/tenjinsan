@@ -33,6 +33,7 @@ export { bookMapRequest, bookMapRequestsFit } from "./book-map-request.ts"
 export { prepareBookMapScope } from "./book-map-scope.ts"
 export { interpretationVerified } from "./interpretation-check.ts"
 export { proposeNormalBatchedDraft } from "./normal-batched-draft.ts"
+export { measuredReading, savedReading } from "./reading-progress.ts"
 export { verificationRoomAssessment } from "./verification-room.ts"
 export { WholeBookContext } from "./whole-book-context.ts"
 export {

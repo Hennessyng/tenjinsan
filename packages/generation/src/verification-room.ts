@@ -14,6 +14,7 @@ import {
   legacyLocalReservationBytes as localRequestBytes,
   ProviderError,
   requestFitsCapacity,
+  localRequestBytes as serializedBytes,
 } from "@reading-studio/providers"
 import {
   type BatchExecution,
@@ -114,6 +115,8 @@ export function verificationRoomAssessment(
     }
     return {
       bytes,
+      serializedBytes: serializedBytes("chatgpt-subscription", value),
+      outputTokens: value.settings.maxOutputTokens,
       inputTokens,
       freeBytes: Math.min(32000, execution.capacity.maxRequestBytes) - bytes,
       freeInputTokens:

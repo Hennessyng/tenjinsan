@@ -13,6 +13,7 @@ import type { ProviderAuthority, StructuredStage } from "@reading-studio/provide
 import { ProviderError } from "@reading-studio/providers"
 import { batchHasBlockingReceipt, prepareBatchedChecks } from "./batched-runtime.ts"
 import { batchedRuntimeStage } from "./batched-runtime-stage.ts"
+import { primaryStatus } from "./reading-progress.ts"
 import { WholeBookContext } from "./whole-book-context.ts"
 import { coverageVerificationStage, coverageVerificationTargets } from "./whole-book-coverage.ts"
 import { requireCoverageCapacity } from "./whole-book-coverage-capacity.ts"
@@ -129,17 +130,8 @@ export class WholeBookPipeline {
       parts: context.scope.windows.map((window, index) => {
         const job = context.job("map", index)
         const attempts = job ? this.authority.storage.execution.listAttempts(job.runId) : []
-        const status = maps.some((map) => map.partId === context.id("map", index) && map.complete)
-          ? "complete"
-          : job?.state === "failed" || job?.state === "cancelled"
-            ? "failed"
-            : job?.state === "paused"
-              ? "uncertain"
-              : attempts.some((attempt) => attempt.state !== "prepared")
-                ? "transmitted"
-                : job?.state === "running"
-                  ? "pending"
-                  : "unsent"
+        const mapped = maps.some((map) => map.partId === context.id("map", index) && map.complete)
+        const status = primaryStatus(job, mapped, attempts)
         return {
           id: context.id("map", index),
           groupId: window.groupId,

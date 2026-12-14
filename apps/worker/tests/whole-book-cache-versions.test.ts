@@ -1,6 +1,7 @@
-import { analysisCacheKey } from "@reading-studio/contracts"
+import { analysisCacheKey, TransmissionAuthorization } from "@reading-studio/contracts"
+import { wholeBookFeasibility } from "@reading-studio/generation"
 import { afterEach, expect, it } from "vitest"
-import { completeWholeBook, wholeBookFixture } from "./whole-book-fixture.ts"
+import { completeWholeBook, fixtureCapacity, wholeBookFixture } from "./whole-book-fixture.ts"
 
 const fixtures: Awaited<ReturnType<typeof wholeBookFixture>>[] = []
 afterEach(async () => {
@@ -26,11 +27,41 @@ it("does not reuse cached analysis after the processing version changes", async 
     },
     parentRevisionId: setup.id,
   })
-  fixture.storage.sources.appendGrant({ ...grant, id: "new-grant", setupRevisionId: changed.id })
+  const fresh = fixture.storage.sources.appendGrant({
+    ...grant,
+    id: "new-grant",
+    setupRevisionId: changed.id,
+    destination: fixtureCapacity.destination,
+  })
   const jobs = fixture.storage.execution.listOwnerJobs("owner-1")
   // When / Then
   expect(analysisCacheKey(changed.analysis)).not.toBe(analysis.cacheKey)
-  expect(() => pipeline.prepare(changed.id, "new-grant")).toThrow("unsupported-version")
+  expect(() => pipeline.prepare(changed.id, grant.id)).toThrow("job grant setup mismatch")
+  expect(
+    TransmissionAuthorization.safeParse({
+      setup: changed,
+      grant: fresh,
+      installationId: grant.installationId,
+      ownerId: grant.ownerId,
+      categories: ["book-text", "derived-study-material"],
+    }).success,
+  ).toBe(true)
+  expect(() => pipeline.prepare(changed.id, fresh.id)).toThrow("route-re-review-required")
+  const normalization = fixture.storage.sources.getNormalization(
+    changed.analysis.normalizationRevisionId,
+  )
+  if (!normalization) throw new TypeError("Missing synthetic normalization")
+  const feasibility = await wholeBookFeasibility({
+    setup: changed,
+    normalization,
+    capacity: fixtureCapacity,
+    cap: 64,
+    used: 0,
+  })
+  expect(feasibility).toMatchObject({
+    kind: "limited",
+    failure: { coverage: { reason: "unsupported-version", transmission: "not-sent" } },
+  })
   expect(fixture.storage.execution.listOwnerJobs("owner-1")).toEqual(jobs)
   expect(fixture.storage.workflow.getAnalysis(analysis.id)).toEqual(analysis)
 })
