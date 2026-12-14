@@ -41,12 +41,12 @@ export function plannedWindowOriginals(
   })
 }
 
-export function verificationRoomAssessment(
-  execution: BatchExecution,
+export function verificationSamples(
+  execution: Omit<BatchExecution, "capacity">,
   scope: { readonly originals: readonly WindowOriginal[]; readonly groupId: string },
 ) {
   const original = scope.originals.find((span) => /\S/u.test(span.originalFragment))
-  if (!original) return { fits: false as const, measurements: null }
+  if (!original) return null
   const offset = original.originalFragment.search(/\S/u)
   const scalar = original.originalFragment.codePointAt(offset)
   if (scalar === undefined) throw new TypeError("Missing verification-room scalar")
@@ -104,6 +104,16 @@ export function verificationRoomAssessment(
       findings: entries,
       ...(kind === "map-omission" ? { map } : {}),
     })
+  return { request, mapFindings, findings }
+}
+
+export function verificationRoomAssessment(
+  execution: BatchExecution,
+  scope: { readonly originals: readonly WindowOriginal[]; readonly groupId: string },
+) {
+  const sample = verificationSamples(execution, scope)
+  if (!sample) return { fits: false as const, measurements: null }
+  const { request, mapFindings, findings } = sample
   const measure = (value: ReturnType<typeof request>) => {
     const bytes = localRequestBytes("chatgpt-subscription", value)
     let inputTokens: number

@@ -58,7 +58,7 @@ export function batchTarget(
   return BatchedVerificationTarget.parse({ id: contentDigest(JSON.stringify(body)), ...body })
 }
 export function batchVerificationRequest(
-  execution: BatchExecution,
+  execution: Omit<BatchExecution, "capacity">,
   task: {
     readonly target: BatchedVerificationTarget
     readonly findings: readonly MappedFinding[]

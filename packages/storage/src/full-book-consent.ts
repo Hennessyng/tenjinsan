@@ -134,6 +134,33 @@ export class FullBookConsentRepository {
       fullBookSourcePreview(this.context.sqlite, OwnerId.parse(owner), Digest.parse(hash)),
     )()
   }
+  planning(owner: string, hash: string) {
+    const db = this.context.sqlite
+    return db.transaction(() => {
+      const excess = db
+        .prepare(
+          `SELECT 1 FROM full_book_consents WHERE owner_id=? AND source_hash=? LIMIT 1 OFFSET 64`,
+        )
+        .get(owner, hash)
+      if (excess) return null
+      const prior = this.preview(owner, hash)
+      const row = db
+        .prepare(
+          `SELECT total_limit, reserved_total, kind FROM live_study_budgets WHERE owner_id=? AND source_hash=?`,
+        )
+        .get(owner, hash)
+      const shared = z
+        .object({
+          total_limit: z.literal(20),
+          reserved_total: z.number().int().nonnegative().max(20),
+          kind: z.enum(["live", "restored"]),
+        })
+        .optional()
+        .parse(row)
+      if (shared && shared.reserved_total > prior.spent) return null
+      return { ...prior, shared: shared ?? null }
+    })()
+  }
   isCurrentSource(editionId: string, normalizationId: string) {
     const row = this.context.sqlite
       .prepare(

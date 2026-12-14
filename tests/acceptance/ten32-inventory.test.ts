@@ -75,6 +75,16 @@ it("compares extracted text on the ordinary Setup response without route capacit
       expect(response.status).toBe(200)
       expect(await response.json()).toMatchObject({ comparison: expected })
     }
+    const reviewed = await app.request(`${url}/${book.setup.id}`)
+    expect(await reviewed.json()).toMatchObject({
+      comparison: {
+        usage: { spent: 0, held: 0, headroom: 64 },
+        envelopes: {
+          map: { count: 4, max: expect.any(Number), repairMax: expect.any(Number) },
+          transport: null,
+        },
+      },
+    })
     const denied = await discoveryApp(book.storage, "other-owner").request(url)
     expect(denied.status).toBe(404)
     const send = await app.request(`${url}/${book.setup.id}`, {

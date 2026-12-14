@@ -15,6 +15,7 @@ import {
   chapterWireSchema,
   linkChapter,
   linkedStatement,
+  mapInstruction,
   SynthesisOutput,
   VerificationOutput,
   wholeBookInstructions,
@@ -166,7 +167,7 @@ export function wholeBookStage(context: WholeBookContext, jobId: string): Struct
         derivedData: [
           { kind: "chapter-map", groupId: window.groupId, group: groupMetadata(group) },
         ],
-        instruction: wholeBookInstructions.map,
+        instruction: mapInstruction(context.setup),
         capacity: context.capacity,
       }
     }

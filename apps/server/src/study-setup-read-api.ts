@@ -18,6 +18,7 @@ type SetupReaders = Pick<
   "owned" | "available" | "unavailable" | "choices" | "local" | "access"
 > & {
   readonly knowledge: Storage["knowledge"] | undefined
+  readonly commitments: Storage["fullBookConsent"] | undefined
   readonly savedDecision: (
     setup: StudySetupRevision,
     grantId: string,
@@ -97,7 +98,10 @@ export function configureSetupReadApi(
     return source
       ? context.json({
           normalization: source.normalization,
-          comparison: localComparison(source.normalization),
+          comparison: localComparison(
+            source.normalization,
+            readers.commitments?.planning(context.get("ownerId"), source.normalization.editionHash),
+          ),
           choices: await choices(context.get("ownerId"), context),
           deployment: local(context) ? "local" : "hosted",
         })
@@ -154,7 +158,11 @@ export function configureSetupReadApi(
     return context.json({
       setup,
       recovery,
-      comparison: localComparison(source.normalization),
+      comparison: localComparison(
+        source.normalization,
+        readers.commitments?.planning(context.get("ownerId"), source.normalization.editionHash),
+        setup,
+      ),
       reviewUrl: setupReviewUrl(setup),
       normalization: source.normalization,
       attachment: { status: "unavailable", reason: "exact-format-support-unverified" },

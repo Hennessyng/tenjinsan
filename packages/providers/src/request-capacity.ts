@@ -3,6 +3,7 @@ import { ProviderError } from "./catalog.ts"
 import type { StructuredRequest } from "./structured-request.ts"
 
 export type VerifiedRouteCapacity = {
+  readonly grouping?: "adjacent-headings-1"
   readonly id: string
   readonly provider: StudySetupRevision["analysis"]["provider"]
   readonly model: string
@@ -25,6 +26,8 @@ export function requireRouteCapacity(
 ): VerifiedRouteCapacity {
   if (
     !capacity ||
+    (setup.analysis.processing?.grouping &&
+      capacity.grouping !== setup.analysis.processing.grouping) ||
     capacity.provider !== setup.analysis.provider ||
     capacity.model !== setup.analysis.model ||
     JSON.stringify(capacity.destination) !== JSON.stringify(setup.analysis.destination) ||

@@ -65,7 +65,7 @@ export function batchedRuntimeStage(
         return found
       })
   const request = batchVerificationRequest(
-    { setup: context.setup, normalization: context.normalization, capacity: context.capacity },
+    { setup: context.setup, normalization: context.normalization },
     { target, findings, ...(map ? { map } : {}) },
   )
   const boundary = request.prompt.lastIndexOf("\n")

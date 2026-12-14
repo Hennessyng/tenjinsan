@@ -2,7 +2,7 @@ import {
   type NormalizationRevision,
   VERIFICATION_ROOM_PREPROCESSING_VERSION,
 } from "@reading-studio/contracts"
-import { prepareSourceDocument } from "@reading-studio/ingestion/source-document"
+import { measureSourceDocument } from "@reading-studio/ingestion/source-document"
 import { reviewedSourceBlocks } from "@reading-studio/providers"
 import {
   buildIndex,
@@ -92,7 +92,9 @@ export async function measureBook(selection: string): Promise<Record<string, num
     await using file = await openLocalInput(selection, "book")
     const before = await file.stat()
     const original = await inspectOriginal(file)
-    const { normalization } = await prepareSourceDocument(file, { title: "Local measurement" })
+    const { normalization, imageCounts } = await measureSourceDocument(file, {
+      title: "Local measurement",
+    })
     const after = await file.stat()
     if (before.ctimeMs !== after.ctimeMs || before.size !== after.size) return { failed: 1 }
     const report = inventoryReport(original, normalization)
@@ -120,6 +122,7 @@ export async function measureBook(selection: string): Promise<Record<string, num
       omissions: report.declared,
       partial: Number(report.coverage !== "complete"),
       ...original.images,
+      ...imageCounts,
       images: assets.length,
       imageOmissions: report.reasons["removed:img"] ?? 0,
       decoded: 0,

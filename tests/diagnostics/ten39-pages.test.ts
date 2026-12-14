@@ -72,6 +72,10 @@ it("opens a page-two hit from Setup with exact neighboring context", async () =>
         )
         const comparison = page.locator(".local-comparison")
         await comparison.locator("summary").press("Enter")
+        const sizing = comparison.locator(".local-sizing")
+        await sizing.getByText(lang === "ja" ? /実測した入力/ : /Measured inputs/).waitFor()
+        await sizing.evaluate((el) => el.scrollIntoView({ block: "center" }))
+        await page.screenshot({ path: join(root, `sizing-${lang}-${width}.png`) })
         const notice = comparison.getByText(
           lang === "ja" ? /送信許可ではありません/ : /not Send approval/,
         )

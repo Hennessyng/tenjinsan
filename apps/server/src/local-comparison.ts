@@ -1,6 +1,30 @@
-import { BATCHED_VERIFICATION_VERSION, type NormalizationRevision } from "@reading-studio/contracts"
-import { wholeBookAllowance } from "@reading-studio/generation"
+import {
+  BATCHED_VERIFICATION_VERSION,
+  type NormalizationRevision,
+  type StudySetupRevision,
+} from "@reading-studio/contracts"
+import { localEnvelopes, wholeBookAllowance } from "@reading-studio/generation"
 import { MAX_PROVIDER_REQUEST_BYTES } from "@reading-studio/providers"
+import type { Storage } from "@reading-studio/storage"
+
+type SourcePreview = NonNullable<ReturnType<Storage["fullBookConsent"]["planning"]>>
+
+export function sourceUsage(prior: SourcePreview) {
+  const { spent, held, unknown, pending, awaitingOwner, usageUnknown } = prior
+  const ceiling = prior.shared?.total_limit ?? 64
+  return {
+    ceiling,
+    sharedReserved: prior.shared?.reserved_total ?? null,
+    restored: prior.shared?.kind === "restored",
+    spent,
+    held,
+    unknown,
+    pending,
+    awaitingOwner,
+    usageUnknown,
+    headroom: Math.max(0, ceiling - spent - held),
+  }
+}
 
 function minimum(windows: number) {
   const budget = wholeBookAllowance({
@@ -16,10 +40,15 @@ function minimum(windows: number) {
   }
 }
 
-export function localComparison(source: NormalizationRevision) {
+export function localComparison(
+  source: NormalizationRevision,
+  prior?: SourcePreview | null,
+  setup?: StudySetupRevision,
+) {
   const omissions = source.omissions ?? []
   const summary = {
     dispatch: false,
+    usage: prior ? sourceUsage(prior) : null,
     coverage: source.coverage,
     omissions: omissions.length,
     images: source.assets?.length ?? 0,
@@ -54,6 +83,7 @@ export function localComparison(source: NormalizationRevision) {
   return {
     ...summary,
     kind: "minimum",
+    envelopes: setup ? localEnvelopes(setup, source) : null,
     bytes,
     groups,
     ceiling: MAX_PROVIDER_REQUEST_BYTES,

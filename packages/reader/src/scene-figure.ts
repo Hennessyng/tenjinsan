@@ -134,6 +134,6 @@ export function sceneFigure(scene: SceneSpec, staticOnly = false, ui: ExportUi =
       <strong class="pair-label">${pairedLabel(labels[link.type])}</strong>
       <a href="#state-${to.id}" class="pair-label">${pairedLabel(to.label)}</a>
       ${pairedText(link.qualification)}
-      ${citations.map((j, n) => html`<a href="#note-${scene.id}-${j}">${fixedUi("reader.sectionSources", ui)}${citations.length > 1 ? ` ${n + 1}` : ""}</a> `)}</aside>`
+      ${citations.map((j, n) => html`${n ? " · " : ""}<a href="#note-${scene.id}-${j}">${fixedUi("reader.sectionSources", ui, citations.length > 1 ? n + 1 : undefined)}</a>`)}</aside>`
   })}`
 }

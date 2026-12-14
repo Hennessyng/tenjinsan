@@ -1,4 +1,5 @@
 import { diagram, digest } from "./diagram.ts"
+import { directionsMatch, pinnedPixels } from "./directions.ts"
 import { score } from "./example-key.ts"
 import { frame, parseAnswer, type Reading, type Stage } from "./frames.ts"
 import { Ledger } from "./ledger.ts"
@@ -39,6 +40,7 @@ export async function rehearse(input: Scenario) {
   const ledger = await Ledger.fresh()
   try {
     const stop = () => ledger.report("unknown")
+    if (!directionsMatch(pinnedPixels())) return stop()
     if (!ledger.reserve(remaining(scenario, "interpret"))) return stop()
     if (scenario === "restart-before") ledger.restart()
     const frozen = "a7324f35566fcbb14e974f90eba2bf354b5cec1ad6bfb599859937337c26d6a8"

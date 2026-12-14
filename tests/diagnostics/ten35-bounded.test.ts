@@ -1,8 +1,26 @@
 import { expect, it } from "vitest"
 import { diagram, digest } from "./ten35/diagram.ts"
+import { directionsMatch, pinnedPixels } from "./ten35/directions.ts"
 import { frame } from "./ten35/frames.ts"
 import { Ledger } from "./ten35/ledger.ts"
 import { rehearse } from "./ten35/rehearsal.ts"
+
+it.each(["horizontal", "vertical"])("rejects a reversed %s triangle before scoring", (axis) => {
+  const pixels = pinnedPixels()
+  expect(directionsMatch(pixels)).toBe(true)
+  const original = Buffer.from(pixels)
+  for (let i = 0; i < 14; i++) {
+    for (let j = -13; j <= 13; j++) {
+      const x = axis === "horizontal" ? 179 + i : 216 + j
+      const y = axis === "horizontal" ? 36 + j : 87 + i
+      const slot = y * 33 + 1 + (x >> 3)
+      const bit = 128 >> (x % 8)
+      const value = original.readUInt8(slot)
+      pixels[slot] = Math.abs(j) <= Math.max(1, i) ? value & ~bit : value | bit
+    }
+  }
+  expect(directionsMatch(pixels)).toBe(false)
+})
 
 it("scores two separately reviewed synthetic frames without granting live authority", async () => {
   const report = await rehearse("match")

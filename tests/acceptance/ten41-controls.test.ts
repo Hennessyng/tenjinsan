@@ -2,6 +2,7 @@ import { expect, it } from "vitest"
 import { type EvaluatorControl, evaluatorControls } from "./ten29/evaluator-controls-v1.ts"
 import { exerciseEvaluatorControl } from "./ten29/evaluator-path-fixture.ts"
 import { inspectControls } from "./ten41-controls.ts"
+import { offlineReport } from "./ten41-scoring.ts"
 
 it("exposes critical false passes when original availability substitutes for support", async () => {
   // Deliberately weak baseline over real offline verification inputs, not a judge.
@@ -12,6 +13,39 @@ it("exposes critical false passes when original availability substitutes for sup
   }
 
   const report = inspectControls(availability)
+  const category = "availability-only"
+  const plan = ["falseAccept", "falseReject"].map((metric) => ({
+    format: "epub",
+    language: "en",
+    category,
+    metric,
+    planned: 20,
+    runs: 1,
+  }))
+  const samples = plan.map(({ metric }) => ({
+    cell: `epub/en/${category}/${metric}`,
+    split: "synthetic",
+    run: 1,
+    observations: evaluatorControls.flatMap(({ id, family }) => {
+      const faithful = id === "faithful-concise-immaterial-omission"
+      if (faithful !== (metric === "falseReject")) return []
+      const critical = report.criticalMisses.includes(id)
+      return [
+        {
+          id,
+          family,
+          value: Number(critical || report.rejected.includes(id)),
+          ...(critical ? { veto: "critical-accept" } : {}),
+        },
+      ]
+    }),
+  }))
+  const diagnostic = offlineReport({ plan, samples })
+  expect(diagnostic.rows).toMatchObject([
+    { status: "failed", numerator: 4, denominator: 5, vetoes: report.criticalMisses },
+    { status: "blocked", numerator: 0, denominator: 1 },
+  ])
+  console.info(JSON.stringify({ calibration: report, diagnostic }))
 
   expect(report).toMatchObject({
     falseAccept: { errors: 4, observed: 5, rate: 0.8 },

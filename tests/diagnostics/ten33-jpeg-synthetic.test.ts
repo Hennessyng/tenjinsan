@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import { epubAssets } from "../../packages/ingestion/src/epub-assets.ts"
 import { epubEntries, zipFixture } from "../../packages/ingestion/tests/fixtures.ts"
 import { measureBook, measurementLine } from "./ten31-local-measure.ts"
@@ -84,6 +84,55 @@ it("refuses malformed frames, missing tables, illegal scans, empty data and trai
   expect(inventory(padded, 9).at(-1)?.state).toBe("over-limit")
 })
 
+it("reads each local path once while preserving the expanded recovery ceiling", () => {
+  const padded = Buffer.concat([
+    start,
+    ...Array<Buffer>(15).fill(segment(224, Buffer.alloc(64000))),
+    baseline.subarray(2),
+  ])
+  const files = new Map([
+    ["book/a.jpg", padded],
+    ["book/b.jpg", padded],
+  ])
+  const read = vi.spyOn(files, "get")
+  const inventory = epubAssets(
+    files,
+    [...files.keys()].map((path) => ({ path, media: "image/jpeg" })),
+  )
+  inventory.record("book/main.xhtml", "https://invalid.example/x")
+  for (let i = 0; i < 9; i++) inventory.record("book/main.xhtml", "a.jpg")
+  inventory.record("book/other.xhtml", "b.jpg")
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(inventory.assets.filter((asset) => asset.state === "unreviewed")).toHaveLength(8)
+  expect(inventory.assets.slice(-2)).toMatchObject([
+    { state: "over-limit" },
+    { state: "over-limit" },
+  ])
+  expect(inventory.accounting()).toMatchObject({
+    inspected: 2,
+    inspectionBytes: 2 * padded.length,
+    recoveryBytes: 10 * padded.length,
+    recoveryExcess: 10 * padded.length - 8_388_608,
+    recoveryBlocked: 2,
+    expandedOnlyUses: 2,
+    inspectionBlockedUses: 0,
+  })
+  const unique = Array.from({ length: 9 }, (_, i) => `book/${i}.jpg`)
+  const distinct = epubAssets(
+    new Map(unique.map((path) => [path, padded])),
+    unique.map((path) => ({ path, media: "image/jpeg" })),
+  )
+  for (let i = 0; i < unique.length; i++) distinct.record("book/main.xhtml", `${i}.jpg`)
+  expect(distinct.accounting()).toMatchObject({
+    inspected: 8,
+    inspectionBlocked: 1,
+    expandedOnlyUses: 0,
+    inspectionBlockedUses: 1,
+    inspectionBytes: padded.length * 8,
+    recoveryBlocked: 1,
+  })
+})
+
 it("separates one image omission per chapter from 40 uses of five distinct entries", async () => {
   const dir = await mkdtemp(join(tmpdir(), "jpeg-fixture-"))
   try {
@@ -120,6 +169,9 @@ it("separates one image omission per chapter from 40 uses of five distinct entri
       resolvedImageUses: 40,
       unreviewed: 40,
       uniqueReferencedAssets: 5,
+      inspected: 5,
+      inspectionBytes: 5 * baseline.length,
+      recoveryBytes: 40 * baseline.length,
       uniqueReferencedBytes: 5 * baseline.length,
       expandedReferencedBytes: 40 * baseline.length,
       decoded: 0,

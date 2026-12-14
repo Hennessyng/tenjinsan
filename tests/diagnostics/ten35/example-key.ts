@@ -2,7 +2,7 @@ import type { Check, Reading } from "./frames.ts"
 
 const exampleKey = Object.freeze({ labels: "A,B,C,D", arrows: "A>B,C>A", isolated: "D" })
 
-function agrees(reading: Reading) {
+export function agrees(reading: Reading) {
   return (
     [...reading.labels].sort().join() === exampleKey.labels &&
     reading.arrows

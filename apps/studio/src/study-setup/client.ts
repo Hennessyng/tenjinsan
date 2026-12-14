@@ -15,7 +15,29 @@ import { z } from "zod"
 const Scope = z.enum(["whole-document", "all-main-chapters", "partial"])
 const count = z.number().int().nonnegative()
 const Estimate = z.object({ windows: count, attempts: count, shortfall: count })
+const Envelope = z.object({
+  count,
+  total: count,
+  max: count,
+  repairMax: count,
+  over: count,
+  repairsOver: count,
+})
 const Losses = z.object({
+  usage: z
+    .object({
+      spent: count,
+      held: count,
+      pending: count,
+      unknown: count,
+      awaitingOwner: count,
+      usageUnknown: count,
+      headroom: count,
+      ceiling: count,
+      sharedReserved: count.nullable(),
+      restored: z.boolean(),
+    })
+    .nullish(),
   dispatch: z.literal(false),
   coverage: z.enum(["complete", "partial"]),
   omissions: count,
@@ -27,6 +49,7 @@ export const Comparison = z.discriminatedUnion("kind", [
   Losses.extend({ kind: z.literal("unavailable") }),
   Losses.extend({
     kind: z.literal("minimum"),
+    envelopes: z.object({ map: Envelope, omission: Envelope, findings: Envelope }).nullish(),
     groups: count,
     bytes: count,
     ceiling: count,

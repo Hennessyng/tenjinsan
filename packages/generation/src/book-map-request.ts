@@ -24,7 +24,7 @@ import {
   bookMapDefinition,
   type SourceWindow,
 } from "./book-map-output.ts"
-import { chapterWireSchema, wholeBookInstructions } from "./whole-book-output.ts"
+import { chapterWireSchema, mapInstruction } from "./whole-book-output.ts"
 import { groupMetadata, WHOLE_BOOK_VERSION, wholeBookGroups } from "./whole-book-scope.ts"
 
 export function bookMapRequest(
@@ -41,7 +41,7 @@ export function bookMapRequest(
   return structuredRequest({
     model: setup.analysis.model,
     settings: setup.analysis.settings,
-    instruction: whole ? wholeBookInstructions.map : bookMapDefinition.instruction,
+    instruction: whole ? mapInstruction(setup) : bookMapDefinition.instruction,
     blocks: whole
       ? [
           {
@@ -84,7 +84,7 @@ export async function bookMapRequestsFit(input: {
       })
   for (const window of input.windows) {
     const request = bookMapRequest(input.setup, input.normalization, window)
-    const originalInstruction = whole ? wholeBookInstructions.map : bookMapDefinition.instruction
+    const originalInstruction = whole ? mapInstruction(input.setup) : bookMapDefinition.instruction
     const instruction = input.definition?.instruction ?? originalInstruction
     const prompt = `${instruction}\n${request.prompt.slice(originalInstruction.length + 1)}`
     try {
