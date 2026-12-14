@@ -1,9 +1,11 @@
-# Companion quality protocol — TEN-41 v1.1 (proposed)
+# Companion quality protocol — TEN-41 v1.1 (adopted)
 
-**Approval reference: none. All release decisions blocked.** This is a proposal for
-BI-01 through BI-14, not a policy change, an SLA or a TEN-30 summary requirement.
-TEN-29's experimental 12/14 rubric is not a release rule. Approval of this version
-would not authorize generation, image use, disclosure, spending or publication.
+**Approval reference: TEN-31 event 55.** The owner adopted the v1.1 rules and
+sampling plan as written for BI-01 through BI-14. No dataset, scores or release
+decision were approved. All release decisions remain blocked. This is not a
+policy change, an SLA or a TEN-30 summary requirement. TEN-29's experimental
+12/14 rubric is not a release rule. Adoption does not authorize generation,
+image use, disclosure, spending or publication.
 
 ## Before scoring (Q1, Q7, Q8)
 
@@ -43,7 +45,7 @@ would not authorize generation, image use, disclosure, spending or publication.
    prior approval of stage, recipient, route, exact data categories, allowance,
    privacy and retention. No model judge or transfer by default.
 
-## Proposed independent sample plan
+## Adopted independent sample plan
 
 Development uses exposed synthetic cases only. For a separate blind pilot propose
 two new original families per semantic stratum above (eight total), balanced across
@@ -62,7 +64,7 @@ by family or reader. Freeze the method, counts, matrix and budget for user appro
 Underfilled, empty or insufficiently precise cells block; never pool away a gap or
 expand after seeing scores. No pilot, model calls or human study authorized here.
 
-## Proposed thresholds requiring acceptance
+## Adopted thresholds
 
 Apply separately per applicable format, language/direction, class and run; report
 family breakdowns. A material change affects a defensible answer, attribution,
@@ -72,7 +74,7 @@ Any material distortion/loss, unsupported material assertion, critical seed acce
 privacy breach, stale evidence or wrong edition vetoes the affected capability and
 its dependents regardless of averages. Missing required evidence blocks, never passes.
 
-| Capability | Test and minimum proposed result |
+| Capability | Test and minimum required result |
 |---|---|
 | Inventory, packing and reading (Q2) | Account for 100% of original items with justified dispositions. Match 100% of required ranges exactly once in order, maps to planned groups and original anchors. Require correct outcomes on every faithful, dropped, reordered, truncated, duplicated and missing-map case. Interrupt the final part: observe dispatch trace through termination with zero synthesis calls, not just empty output. |
 | Recovery (Q9) | Compare every representation and downstream use with the same original asset in whole context. Require 100% of keyed material facts and valid provenance; zero false non-content decisions or unresolved meaningful loss. Detect every altered character, negation, unit, reversed/invented diagram or table link, ambiguous loss passed as decoration, stale correction and substitution. Correctly distinguish intentional blanks and decoration. |
@@ -99,7 +101,8 @@ consume rank but never earn double credit. For each answerable query:
 - Reciprocal rank = 1 / first relevant rank through five, else zero. Average each
   metric equally over all frozen queries in each cell, separately for |R| ≤5 and >5.
 - Require every M item in the full visible list, with navigable original anchors;
-  report ranks and missing IDs per query. Even one missing item vetoes acceptance.
+  report ranks and missing IDs per query. Unavailable evidence blocks assessment;
+  one confirmed omission from the observed list vetoes acceptance.
   Do not select five preferred labels, drop difficult queries or trim long lists.
 - A returned empty list scores zero for answerable queries. Missing or substituted
   runs, invalid keys, empty required classes and zero denominators block. No-answer
