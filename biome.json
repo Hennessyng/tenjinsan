@@ -6,6 +6,7 @@
       "!!**/node_modules",
       "!!**/dist",
       "!!**/coverage",
+      "!!data/private",
       "!!.codegraph",
       "!!.omo",
       "!!.sisyphus",

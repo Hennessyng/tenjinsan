@@ -3,7 +3,7 @@ import type { VerifiedRouteCapacity } from "@reading-studio/providers"
 import type { SourceWindow } from "./book-map-output.ts"
 import { bookMapRequestsFit } from "./book-map-request.ts"
 import { wholeBookAllowance } from "./whole-book-budget.ts"
-import { wholeBookGroups } from "./whole-book-scope.ts"
+import { type ChapterGroup, wholeBookGroups } from "./whole-book-scope.ts"
 
 export const ADAPTIVE_PREPROCESSING_VERSION = "packed-capacity-3"
 export type AdaptivePlanInput = {
@@ -27,8 +27,34 @@ export async function adaptiveBookPlan(input: AdaptivePlanInput): Promise<
       readonly requiredWindows: number
     }
 > {
+  return packMeasuredGroups(wholeBookGroups(input.setup, input.normalization), {
+    needsText: Boolean(input.additionalWindowFits),
+    fits: async (part) =>
+      (await bookMapRequestsFit({ ...input, windows: [part] })) &&
+      (input.additionalWindowFits?.(part) ?? true),
+    allows: (windows) => {
+      const allowance = wholeBookAllowance({
+        windows,
+        cap: input.cap,
+        used: input.used,
+        ...(input.setup.analysis.purpose ? { purpose: input.setup.analysis.purpose } : {}),
+        ...(input.verification ? { verification: input.verification } : {}),
+      })
+      return allowance.plannedAttempts <= allowance.remaining
+    },
+  })
+}
+
+export async function packMeasuredGroups(
+  groups: readonly Pick<ChapterGroup, "id" | "ranges">[],
+  limits: {
+    readonly needsText: boolean
+    readonly fits: (part: SourceWindow) => Promise<boolean>
+    readonly allows: (windows: number) => boolean
+  },
+): ReturnType<typeof adaptiveBookPlan> {
   const windows: SourceWindow[] = []
-  for (const group of wholeBookGroups(input.setup, input.normalization)) {
+  for (const group of groups) {
     let pending: SourceWindow[] = []
     const window = (ranges: readonly SourceWindow[]): SourceWindow => {
       const first = ranges[0]
@@ -40,13 +66,7 @@ export async function adaptiveBookPlan(input: AdaptivePlanInput): Promise<
         text: ranges.map((range) => range.text).join(""),
       }
     }
-    const fits = async (ranges: readonly SourceWindow[]) => {
-      const part = window(ranges)
-      return (
-        (await bookMapRequestsFit({ ...input, windows: [part] })) &&
-        (input.additionalWindowFits?.(part) ?? true)
-      )
-    }
+    const fits = (ranges: readonly SourceWindow[]) => limits.fits(window(ranges))
     const flush = () => {
       if (pending.length > 0) windows.push(window(pending))
       pending = []
@@ -54,14 +74,7 @@ export async function adaptiveBookPlan(input: AdaptivePlanInput): Promise<
     for (const range of group.ranges) {
       let start = range.start
       while (start < range.end) {
-        const allowance = wholeBookAllowance({
-          windows: windows.length + 1,
-          cap: input.cap,
-          used: input.used,
-          ...(input.setup.analysis.purpose ? { purpose: input.setup.analysis.purpose } : {}),
-          ...(input.verification ? { verification: input.verification } : {}),
-        })
-        if (allowance.plannedAttempts > allowance.remaining)
+        if (!limits.allows(windows.length + 1))
           return {
             kind: "limited",
             reason: "attempt-budget-limit",
@@ -83,7 +96,7 @@ export async function adaptiveBookPlan(input: AdaptivePlanInput): Promise<
           boundaries.push((boundaries.at(-1) ?? start) + scalar.length)
         const firstNonBlank = range.text.slice(start - range.start).search(/\S/u)
         const minimumIndex =
-          input.additionalWindowFits && pending.length === 0 && firstNonBlank >= 0
+          limits.needsText && pending.length === 0 && firstNonBlank >= 0
             ? boundaries.findIndex((end) => end > start + firstNonBlank)
             : 1
         const minimum = boundaries[minimumIndex]

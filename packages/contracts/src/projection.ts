@@ -30,6 +30,10 @@ export const PublicationSection = z
     scenes: uniqueItems(SceneSpec),
     practice: uniqueItems(Practice),
   })
+  .refine((section) => {
+    const notes = new Set(section.sourceNotes.map((note) => note.id))
+    return section.scenes.every((s) => s.links?.every((link) => notes.has(link.sourceId)) ?? true)
+  }, "missing visual evidence")
   .readonly()
 export const PublicationProjection = z
   .strictObject({

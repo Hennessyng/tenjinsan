@@ -15,6 +15,7 @@ import { localSubscriptionFixtureWorker } from "./local-subscription-worker.ts"
 import { managedServerSession } from "./managed-server-session.ts"
 
 export async function sourceViewerFixture(options?: {
+  readonly rehearsalOpening?: string
   readonly providerAvailable?: boolean | (() => boolean)
   readonly studioAssets?: boolean
   readonly serverHost?: string
@@ -76,7 +77,11 @@ export async function sourceViewerFixture(options?: {
         role: "main-chapter",
         status: "included",
         blocks: [
-          { id: "opening", text: "Attention begins with a question.", pageLabel: "iv" },
+          {
+            id: "opening",
+            text: options?.rehearsalOpening ?? "Attention begins with a question.",
+            pageLabel: "iv",
+          },
           {
             id: "passage",
             text: "Listen closely. A good question opens a door. Stay curious.",
@@ -105,10 +110,11 @@ export async function sourceViewerFixture(options?: {
   }
   storage.sources.persistDocument({ edition, normalization })
   storage.sources.createStudy({ id: "study-fixture", ownerId: owner.id, editionId: edition.id })
-  storage.sources.persistDocument({
-    edition,
-    normalization: { ...normalization, id: "revision-other" },
-  })
+  if (!options?.rehearsalOpening)
+    storage.sources.persistDocument({
+      edition,
+      normalization: { ...normalization, id: "revision-other" },
+    })
   const citation = storage.sources.appendSpan({
     editionId: edition.id,
     normalizationRevisionId: normalization.id,

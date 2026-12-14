@@ -1,6 +1,7 @@
 import type { ReactElement } from "react"
 import { useEffect, useRef, useState } from "react"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
+import { BookDiscovery } from "../jobs/BookDiscovery.tsx"
 import { captureEditSave } from "../library/useUnsavedEdits.ts"
 import { SourceRequestError, sourceCommand, sourceRequest } from "../source-viewer/client.ts"
 import { SourceFrame } from "../source-viewer/SourceRoutes.tsx"
@@ -118,6 +119,13 @@ export function EvidenceRoutes(): ReactElement {
         </p>
         <section className="review-paper" aria-label={t("evidence.sourceAria")}>
           <EvidenceSources value={state} />
+          <BookDiscovery
+            key={state.setupId}
+            setup={state.setupId}
+            propose={act}
+            busy={busy}
+            draft={draft.id}
+          />
         </section>
         <section className="review-paper" aria-labelledby="meaning-review-title">
           <h2 id="meaning-review-title">{t("evidence.meaning")}</h2>

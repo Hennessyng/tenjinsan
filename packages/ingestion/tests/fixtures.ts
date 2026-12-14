@@ -5,6 +5,7 @@ export { docxEntries, docxFixture, pdfFixture } from "./document-fixtures.ts"
 type ZipFixtureEntry = {
   readonly name: string
   readonly text: string
+  readonly bytes?: Uint8Array
   readonly deflate?: boolean
   readonly flags?: number
   readonly localName?: string
@@ -30,7 +31,7 @@ export function zipFixture(entries: readonly ZipFixtureEntry[]): Buffer<ArrayBuf
       extra.writeUInt32LE(crc32(name), 5)
       unicodeName.copy(extra, 9)
     }
-    const data = Buffer.from(entry.text)
+    const data = entry.bytes ? Buffer.from(entry.bytes) : Buffer.from(entry.text)
     const compressed = entry.deflate ? deflateRawSync(data) : data
     const header = Buffer.alloc(30)
     header.writeUInt32LE(0x04034b50)

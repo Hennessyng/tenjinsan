@@ -24,7 +24,7 @@ export const History = z.strictObject({
 export type History = z.infer<typeof History>
 export const Payload = z.strictObject({
   version: z.literal(1),
-  schemaVersion: z.union([z.literal(10), z.literal(11), z.literal(12)]),
+  schemaVersion: z.union([z.literal(10), z.literal(11), z.literal(12), z.literal(13)]),
   ownerHandle: z.literal(OWNER_HANDLE),
   tables: z.array(z.strictObject({ name: z.string(), rows: z.array(Row) })),
   history: z.array(History),

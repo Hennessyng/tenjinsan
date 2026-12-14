@@ -42,8 +42,8 @@ export async function interviewFixture(options?: Options) {
     resourcePath: "chapter-one.xhtml",
     blockId: "opening",
     start: 0,
-    end: 9,
-    originalFragment: "Attention",
+    end: options?.rehearsalOpening?.length ?? 9,
+    originalFragment: options?.rehearsalOpening ?? "Attention",
   }
   fixture.storage.workflow.appendAnalysis({
     parentRevisionId: null,
@@ -54,7 +54,13 @@ export async function interviewFixture(options?: Options) {
       cacheKey: analysisCacheKey(cacheInput),
       status: "successful",
       chapters: cacheInput.scope.selected.map((resource) => ({ ...resource, status: "complete" })),
-      claims: [{ id: "attention", text: "Attention begins with a question.", sources: [source] }],
+      claims: [
+        {
+          id: "attention",
+          text: options?.rehearsalOpening ?? "Attention begins with a question.",
+          sources: [source],
+        },
+      ],
       concepts: [],
       qualifications: [],
     },

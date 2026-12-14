@@ -4,7 +4,7 @@ import type {
   StudySetupRevision,
 } from "@reading-studio/contracts"
 import { SetupRevisionId } from "@reading-studio/contracts"
-import type { SourceRepository } from "@reading-studio/storage"
+import type { SourceRepository, Storage } from "@reading-studio/storage"
 import { setupChoices, setupReview } from "@reading-studio/studio/study-setup"
 import type { Context, Hono } from "hono"
 import type { AppEnvironment } from "./middleware/access.ts"
@@ -16,6 +16,7 @@ type SetupReaders = Pick<
   ReturnType<typeof createSetupContext>,
   "owned" | "available" | "unavailable" | "choices" | "local" | "access"
 > & {
+  readonly knowledge: Storage["knowledge"] | undefined
   readonly savedDecision: (
     setup: StudySetupRevision,
     grantId: string,
@@ -24,7 +25,7 @@ type SetupReaders = Pick<
   readonly preparation: (
     setup: StudySetupRevision,
     normalization: NormalizationRevision,
-  ) => Promise<PreparationReview | undefined>
+  ) => Promise<PreparationReview | undefined | null>
 }
 
 export function configureSetupReadApi(
@@ -66,10 +67,14 @@ export function configureSetupReadApi(
       sources.getLatestSetup(source.study.id)?.id !== setup.id
     )
       return context.html(unavailable(revision, locale), 409)
+    if (readers.knowledge?.pending(setup.id))
+      return context.html(unavailable(revision, locale), 409)
     const grant = sources.getGrant(`grant-${setup.id}`)
     if (grant?.kind === "active")
       return context.redirect(`/jobs?setup=${encodeURIComponent(setup.id)}`, 303)
     if (grant) return context.html(unavailable(revision, locale), 409)
+    const inventory = await preparation(setup, source.normalization)
+    if (inventory === null) return context.html(unavailable(revision, locale), 409)
     return context.html(
       setupReview({
         locale,
@@ -79,7 +84,7 @@ export function configureSetupReadApi(
         available:
           local(context) &&
           (await available(setup.analysis.provider, setup.analysis.model, context.get("ownerId"))),
-        preparation: await preparation(setup, source.normalization),
+        preparation: inventory,
         deployment: local(context) ? "local" : "hosted",
         reviewUrl: setupReviewUrl(setup),
       }),
@@ -95,6 +100,21 @@ export function configureSetupReadApi(
           deployment: local(context) ? "local" : "hosted",
         })
       : context.json({ error: "Setup unavailable" }, 404)
+  })
+  app.post("/api/study-setup/:revision/:setup/recovery", async (context) => {
+    context.header("Cache-Control", "private, no-store")
+    if (!local(context) || !context.req.header("origin")) return context.text("Forbidden", 403)
+    const body: unknown = await context.req.json().catch(() => null)
+    const id = SetupRevisionId.safeParse(context.req.param("setup"))
+    const setup = id.success ? sources.getSetup(id.data) : null
+    if (
+      !setup ||
+      setup.analysis.normalizationRevisionId !== context.req.param("revision") ||
+      !owned(context, { studyId: setup.studyId, editionId: setup.editionId })
+    )
+      return context.json({ error: "unavailable" }, 404)
+    const result = readers.knowledge?.local(context.get("ownerId"), setup.id, body)
+    return result ? context.json(result) : context.json({ error: "recovery-unavailable" }, 409)
   })
   app.get("/api/study-setup/:revision/:setup", async (context) => {
     context.header("Cache-Control", "private, no-store")
@@ -112,15 +132,30 @@ export function configureSetupReadApi(
       sources.getLatestSetup(source.study.id)?.id !== setup.id
     )
       return context.json({ error: "Setup unavailable" }, 409)
+    const recovery =
+      source.normalization.assets?.length && local(context)
+        ? readers.knowledge?.status(context.get("ownerId"), setup.id)
+        : undefined
+    if (recovery === null) return context.json({ error: "recovery-unavailable" }, 409)
+    if (recovery && recovery.state !== "open") return context.json({ recovery })
+    if (readers.knowledge?.pending(setup.id))
+      return context.json(
+        { error: local(context) ? "recovery-paused" : "recovery-local-required" },
+        409,
+      )
     const grant = sources.getGrant(`grant-${setup.id}`)
-    if (grant?.kind === "active") return context.json(savedDecision(setup, grant.id, context))
+    if (grant?.kind === "active")
+      return context.json({ ...savedDecision(setup, grant.id, context), recovery })
     if (grant) return context.json({ error: "Setup unavailable" }, 409)
+    const inventory = await preparation(setup, source.normalization)
+    if (inventory === null) return context.json({ error: "inventory-unavailable" }, 409)
     return context.json({
       setup,
+      recovery,
       reviewUrl: setupReviewUrl(setup),
       normalization: source.normalization,
       attachment: { status: "unavailable", reason: "exact-format-support-unverified" },
-      preparation: await preparation(setup, source.normalization),
+      preparation: inventory,
       deployment: local(context) ? "local" : "hosted",
       access: local(context)
         ? await access(setup.analysis.provider, setup.analysis.model, context.get("ownerId"))

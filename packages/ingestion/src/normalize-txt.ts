@@ -11,6 +11,7 @@ export function normalizeTxt(bytes: Uint8Array): ExtractedDocument {
   }
   if (text.includes("\0")) throw new NormalizationError("invalid-encoding")
   return {
+    originals: [{ path: "document.txt", role: "main-chapter", text }],
     chapters: [
       {
         path: "document.txt",

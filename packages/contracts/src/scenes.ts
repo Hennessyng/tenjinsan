@@ -29,6 +29,29 @@ export const TeachingState = z
 export type TeachingState = z.infer<typeof TeachingState>
 const base = {
   id: SceneId,
+  links: z
+    .array(
+      z
+        .strictObject({
+          from: ContentId,
+          to: ContentId,
+          type: z.enum([
+            "qualifies",
+            "supports",
+            "claimed-cause",
+            "contrasts",
+            "precedes",
+            "next-step",
+          ]),
+          sourceId: ContentId,
+          qualification: Bilingual,
+        })
+        .readonly(),
+    )
+    .min(1)
+    .max(32)
+    .readonly()
+    .optional(),
   title: Bilingual,
   practice: uniqueItems(Practice),
   captions: z
@@ -110,6 +133,28 @@ export function requiredTeachingStates(scene: SceneContent): readonly TeachingSt
   return Object.freeze([...content, ...practiceTeachingStates(scene.practice, scene.id)])
 }
 export const SceneSpec = SceneContent.superRefine((scene, ctx) => {
+  if (scene.links) {
+    const ids = requiredTeachingStates({ ...scene, practice: [] }).map((s) => s.id.split(":")[2])
+    const covered = new Set<string>()
+    for (const [i, link] of scene.links.entries()) {
+      const ordered = ids[i] === link.from && ids[i + 1] === link.to
+      const valid =
+        (scene.kind === "layered-diagram" && ["supports", "qualifies"].includes(link.type)) ||
+        (scene.kind === "comparison" && link.type === "contrasts") ||
+        (scene.kind === "timeline" && ordered && link.type === "precedes") ||
+        (scene.kind === "annotated-process" &&
+          !scene.loop &&
+          ordered &&
+          ["claimed-cause", "next-step"].includes(link.type) &&
+          link.type === scene.links[0]?.type)
+      if (!valid || link.from === link.to || !ids.includes(link.from) || !ids.includes(link.to))
+        ctx.addIssue({ code: "custom", message: "invalid scene relationship" })
+      covered.add(link.from)
+      covered.add(link.to)
+    }
+    if (covered.size !== ids.length)
+      ctx.addIssue({ code: "custom", message: "unlinked teaching state" })
+  }
   if (scene.captions !== undefined) {
     const required = requiredTeachingStates(scene).map((state) => state.id)
     const supplied = scene.captions.map((caption) => caption.stateId)

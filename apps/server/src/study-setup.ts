@@ -34,6 +34,7 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
   configureSetupDecision(app, options, helpers)
   configureSetupReadApi(app, sources, {
     ...helpers,
+    knowledge: options.storage?.knowledge,
     savedDecision: (setup, grantId, context) => {
       const saved = savedSetupDecision(options.storage, setup, grantId)
       const refusal = saved.reviewRequired ? null : subscriptionSendRefusal(context, options, setup)
@@ -47,6 +48,13 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
     if (!context.req.header("origin")) return context.text("Forbidden", 403)
     const revision = context.req.param("revision") ?? ""
     const source = owned(context)
+    const recoveryBlocked = () =>
+      revision.startsWith("recovery-pending-") ||
+      (source &&
+        options.storage &&
+        source.normalization.assets?.length &&
+        !options.storage.fullBookConsent.isCurrentSource(source.normalization.editionId, revision))
+    if (recoveryBlocked()) return context.json({ error: "source-review-required" }, 409)
     if (!source)
       return json
         ? context.json({ error: "Setup unavailable" }, 404)
@@ -135,6 +143,7 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
       used: 0,
     })
     if (preparation.kind === "ready") setup = preparation.setup
+    if (recoveryBlocked()) return context.json({ error: "source-review-required" }, 409)
     sources.appendSetup({
       record: setup,
       parentRevisionId: sources.getLatestSetup(source.study.id)?.id ?? null,

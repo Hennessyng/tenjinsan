@@ -38,6 +38,7 @@ export {
   LiveStudyTarget,
 } from "./live-study-contract.ts"
 export { maintenanceStatus, recoverMaintenance, withMaintenance } from "./maintenance.ts"
+export { OfflineReceipts, type OfflineRun, OfflineStop } from "./offline-receipts.ts"
 export type { OutlineRepository } from "./outlines.ts"
 export type { ReviewRepository } from "./reviews.ts"
 export {

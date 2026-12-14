@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 export const EvidenceState = z.object({
+  setupId: z.string(),
   view: z.object({
     draft: z.object({
       id: z.string(),
@@ -32,6 +33,16 @@ export const EvidenceState = z.object({
 export const LatestLesson = z.object({ lessonId: z.string() })
 export type Evidence = z.infer<typeof EvidenceState>
 export type EvidenceAction =
+  | {
+      readonly action: "propose-graph"
+      readonly passage: string
+      readonly fromEn: string
+      readonly toEn: string
+      readonly fromJa: string
+      readonly toJa: string
+      readonly en: string
+      readonly ja: string
+    }
   | {
       readonly action: "semantic"
       readonly category: "support" | "qualification" | "translation" | "visual"

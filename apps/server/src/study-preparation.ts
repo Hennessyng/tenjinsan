@@ -10,6 +10,7 @@ import {
 import { translate } from "@reading-studio/contracts/i18n"
 import {
   bookMapRequestsFit,
+  measuredReading,
   prepareBookMapScope,
   wholeBookFeasibility,
 } from "@reading-studio/generation"
@@ -18,13 +19,14 @@ import { sourcePage } from "@reading-studio/studio/source-viewer"
 import type { Context } from "hono"
 import { html } from "hono/html"
 import type { AppEnvironment } from "./middleware/access.ts"
+import { preparationInventory } from "./preparation-inventory.ts"
 import type { SetupContextOptions } from "./study-setup-context.ts"
 
 export async function preparationReview(
   options: SetupContextOptions,
   setup: StudySetupRevision,
   normalization: NormalizationRevision,
-): Promise<PreparationReview | undefined> {
+): Promise<PreparationReview | undefined | null> {
   if (
     setup.analysis.analysisPromptVersion === "analysis-1" &&
     setup.analysis.analysisSchemaVersion === "analysis-1"
@@ -65,7 +67,11 @@ export async function preparationReview(
     ...(options.bookMapCapacity ? { capacity: options.bookMapCapacity } : {}),
   })
   const local = prepareBookMapScope(setup, normalization)
+  const inventory = preparationInventory(normalization, result)
+  if (!inventory) return null
   return PreparationReview.parse({
+    measured: result.kind === "ready" ? measuredReading(setup, normalization, result) : undefined,
+    inventory,
     ...(setup.analysis.purpose
       ? { purpose: setup.analysis.purpose, purposeTargetBound: bound }
       : {}),
@@ -171,6 +177,8 @@ export async function preflightStudyDecision(
   }
   switch (scope.kind) {
     case "ready":
+      if (whole && !preparationInventory(input.normalization, scope))
+        return context.json({ error: "inventory-unavailable", transmission: "not-sent" }, 409)
       return undefined
     case "limited": {
       context.header("X-Preparation-Refusal", scope.failure.coverage.reason)

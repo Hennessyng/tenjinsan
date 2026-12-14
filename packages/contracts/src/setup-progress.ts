@@ -21,6 +21,7 @@ export const SetupAnalysisProgress = z.enum([
 export type SetupAnalysisProgress = z.infer<typeof SetupAnalysisProgress>
 
 export const SetupSchedulingFailure = z.enum([
+  "epub-inventory",
   "route-re-review-required",
   "scheduling-interrupted",
   "local-only",
@@ -54,7 +55,32 @@ export const PreparationReason = z.enum([
   "unsupported-version",
 ])
 export type PreparationReason = z.infer<typeof PreparationReason>
+const ordinal = z.number().int().positive()
+const count = z.number().int().nonnegative()
+const PreparationInventory = z.object({
+  sourceUnits: count,
+  textBlocks: count,
+  auditSections: count,
+  includedUnits: count,
+  plannedUnits: count,
+  recovery: z.array(z.object({ unit: ordinal.nullable(), omission: ordinal })).readonly(),
+  ranges: z
+    .array(
+      z.object({
+        unit: ordinal,
+        block: ordinal,
+        section: ordinal,
+        group: ordinal.nullable(),
+        window: ordinal,
+        start: count,
+        end: ordinal,
+      }),
+    )
+    .readonly(),
+})
 export const PreparationReview = z.object({
+  measured: z.object({ identity: z.string(), bytes: z.array(ordinal).readonly() }).optional(),
+  inventory: PreparationInventory.optional(),
   purpose: AnalysisEvaluationPurpose.optional(),
   purposeTargetBound: z.boolean().optional(),
   state: z.enum(["ready", "blocked"]),

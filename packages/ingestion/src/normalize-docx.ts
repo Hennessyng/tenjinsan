@@ -2,16 +2,43 @@ import type { FileHandle } from "node:fs/promises"
 import { ResourcePath } from "@reading-studio/contracts"
 import type { DocumentBlock, ExtractedDocument } from "./document-model.ts"
 import { DOCUMENT_LIMITS } from "./document-policy.ts"
+import { epubAssets } from "./epub-assets.ts"
 import { children, NormalizationError, reference, type XmlNode, xml } from "./normalize-xml.ts"
 import { inspectZip } from "./zip-inspection.ts"
 
 const WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 const REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+const DRAWING = "http://schemas.openxmlformats.org/drawingml/2006/main"
+const LINK = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
 const ancillary = /^word\/(header\d+|footer\d+|footnotes|endnotes|comments)\.xml$/u
 const metadata = /^word\/(styles|numbering|settings|fontTable|webSettings|theme\/[^/]+)\.xml$/u
 
-function partText(root: XmlNode, part: string) {
+function originalProse(root: XmlNode) {
+  const pieces: string[] = []
+  const collect = (node: XmlNode) => {
+    if (
+      node.uri !== WORD ||
+      ["object", "drawing", "pict", "txbxContent", "del"].includes(node.name)
+    )
+      return
+    for (const child of node.children) {
+      if (typeof child !== "string") collect(child)
+      else if (node.name === "t") pieces.push(child)
+    }
+  }
+  collect(root)
+  return pieces.join("").replace(/\s+/gu, "")
+}
+
+function partText(root: XmlNode, part: string, image: (id?: string) => void) {
+  const drawing = (node: XmlNode) => {
+    if (node.uri === DRAWING && node.name === "blip") {
+      image(node.attributes.get(`${LINK}|embed`))
+      return
+    }
+    for (const child of node.children) if (typeof child !== "string") drawing(child)
+  }
   const blocks: DocumentBlock[] = []
   const omitted = new Set<string>()
   let paragraph = 0
@@ -26,6 +53,7 @@ function partText(root: XmlNode, part: string) {
       )
     ) {
       omitted.add(node.name)
+      if (node.name === "drawing") drawing(node)
       return
     }
     if (node.name === "p") {
@@ -38,6 +66,7 @@ function partText(root: XmlNode, part: string) {
         }
         if (["object", "drawing", "pict", "txbxContent", "del", "instrText"].includes(child.name)) {
           omitted.add(child.name)
+          if (child.name === "drawing") drawing(child)
           return
         }
         if (child.name === "t")
@@ -88,6 +117,7 @@ export async function normalizeDocx(file: FileHandle): Promise<ExtractedDocument
   )
     throw new NormalizationError("invalid-package")
   let main: string | undefined
+  const targets = new Map<string, string>()
   for (const [path, root] of documents) {
     if (root.uri === WORD && children(root, "documentProtection").length)
       throw new NormalizationError("protected-document")
@@ -101,6 +131,12 @@ export async function normalizeDocx(file: FileHandle): Promise<ExtractedDocument
       const base =
         path === "_rels/.rels" ? "root" : path.replace("/_rels/", "/").replace(/\.rels$/u, "")
       const resolved = reference(base, target).path
+      const id = rel.attributes.get("Id")
+      if (id) {
+        const key = JSON.stringify([base, id])
+        const valid = rel.attributes.get("Type") === `${LINK}/image` && !targets.has(key)
+        targets.set(key, valid ? target : "")
+      }
       if (path === "_rels/.rels" && rel.attributes.get("Type") === OFFICE) main = resolved
     }
   }
@@ -108,11 +144,30 @@ export async function normalizeDocx(file: FileHandle): Promise<ExtractedDocument
   if (!main || !body || body.name !== "document" || body.uri !== WORD)
     throw new NormalizationError("invalid-package")
   const chapters: ExtractedDocument["chapters"][number][] = []
+  const originals: ExtractedDocument["originals"][number][] = []
   const skipped: ExtractedDocument["skipped"][number][] = []
+  const defaults = children(types, "Default").filter(
+    (item) => item.attributes.get("Extension")?.toLowerCase() === "png",
+  )
+  const png = defaults.length === 1 && defaults[0]?.attributes.get("ContentType") === "image/png"
+  const overrides = new Set(children(types, "Override").map((o) => o.attributes.get("PartName")))
+  const manifest = [...files.keys()]
+    .filter((path) => png && /^word\/media\/[^/]+\.png$/iu.test(path) && !overrides.has(`/${path}`))
+    .map((path) => ({ path, media: "image/png" }))
+  const { assets, record } = epubAssets(files, manifest)
   for (const path of [main, ...[...files.keys()].filter((path) => path !== main).sort()]) {
     const root = documents.get(path)
     if (root && (path === main || ancillary.test(path))) {
-      const content = partText(root, path)
+      originals.push({
+        path,
+        role: path === main ? "main-chapter" : "supplementary",
+        text: originalProse(root),
+      })
+      const count = assets.length
+      const content = partText(root, path, (id) =>
+        record(path, targets.get(JSON.stringify([path, id]))),
+      )
+      if (assets.length > count) skipped.push({ path, reason: "removed:img" })
       chapters.push({
         path,
         role: path === main ? "main-chapter" : "supplementary",
@@ -129,5 +184,12 @@ export async function normalizeDocx(file: FileHandle): Promise<ExtractedDocument
       skipped.push({ path, role: "supplementary", reason: "unsupported-part" })
     }
   }
-  return { chapters, skipped, pages: [], coverage: skipped.length ? "partial" : "complete" }
+  return {
+    assets,
+    originals,
+    chapters,
+    skipped,
+    pages: [],
+    coverage: skipped.length ? "partial" : "complete",
+  }
 }

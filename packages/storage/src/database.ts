@@ -62,6 +62,8 @@ export function openDatabase(databasePath: string, liveStudyTarget?: unknown): S
       "full_book_managed_failures",
       "full_book_recoveries",
       "full_book_recovery_uses",
+      "epub_rechecks",
+      "prose_indexes",
       ...TABLES.map((entry) => entry.name),
     ]) {
       for (const action of ["INSERT", "UPDATE", "DELETE"] as const) {

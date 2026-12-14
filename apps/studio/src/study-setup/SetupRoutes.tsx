@@ -2,8 +2,9 @@ import { setupDecisionHeading, setupProgressUrl } from "@reading-studio/contract
 import type { SourcePreparationFailure } from "@reading-studio/contracts/source"
 import type { ReactElement } from "react"
 import { useContext, useEffect, useRef, useState } from "react"
-import type { z } from "zod"
+import { z } from "zod"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
+import { BookDiscovery } from "../jobs/BookDiscovery.tsx"
 import { ExplicitLibraryStudy } from "../library/client.ts"
 import { captureEditSave, requestDeparture } from "../library/useUnsavedEdits.ts"
 import {
@@ -22,17 +23,19 @@ import {
   SetupReviewResponse,
 } from "./client.ts"
 import { PreparationRefusal } from "./PreparationRefusal.tsx"
+import { Recovery, RecoveryPanel } from "./RecoveryPanel.tsx"
 import { SetupChoices as ChoicesView } from "./SetupChoices.tsx"
 import { SetupModeReview as ReviewView } from "./SetupModeReview.tsx"
 import { SetupSavedStatus } from "./SetupSavedStatus.tsx"
 
 type Page =
+  | { readonly kind: "recovery" }
   | { readonly kind: "loading" }
   | { readonly kind: "choices"; readonly value: z.infer<typeof SetupChoices> }
   | { readonly kind: "review"; readonly value: z.infer<typeof SetupReview> }
   | { readonly kind: "result"; readonly decision: "cancel" }
   | (SavedSetupDecision & { readonly kind: "result"; readonly progressUrl: string })
-  | { readonly kind: "error"; readonly status: number }
+  | { readonly kind: "error"; readonly status: number; readonly localReview?: boolean }
 
 function reviewedPage(value: z.infer<typeof SetupReviewResponse>, setupId: string): Page {
   if (!("decision" in value)) return { kind: "review", value }
@@ -57,7 +60,7 @@ function assertNever(value: never): never {
 }
 
 export function SetupRoutes(): ReactElement {
-  const { t } = useLanguage()
+  const { t, locale } = useLanguage()
   const [, , revision, , setupId] = window.location.pathname.split("/")
   const base = `/api/study-setup/${encodeURIComponent(revision ?? "")}`
   const selected = useContext(ExplicitLibraryStudy)
@@ -81,6 +84,7 @@ export function SetupRoutes(): ReactElement {
   const endpoint = withStudy(setupId ? `${base}/${encodeURIComponent(setupId)}` : base)
   const sourceSetup = withStudy(`/sources/${revision}/setup`)
   const [page, setPage] = useState<Page>({ kind: "loading" })
+  const [recovery, setRecovery] = useState<z.infer<typeof Recovery>>()
   const [busy, setBusy] = useState(false)
   const deciding = useRef(false)
   const [message, setMessage] = useState("")
@@ -97,9 +101,12 @@ export function SetupRoutes(): ReactElement {
   useEffect(() => {
     const controller = new AbortController()
     const load = setupId
-      ? sourceRequest(endpoint, SetupReviewResponse, controller.signal).then((value) =>
-          reviewedPage(value, setupId ?? ""),
-        )
+      ? sourceRequest(endpoint, z.unknown(), controller.signal).then((value): Page => {
+          const state = z.object({ recovery: Recovery.optional() }).parse(value).recovery
+          if (!controller.signal.aborted) setRecovery(state)
+          if (state && state.state !== "open") return { kind: "recovery" }
+          return reviewedPage(SetupReviewResponse.parse(value), setupId ?? "")
+        })
       : sourceRequest(endpoint, SetupChoices, controller.signal).then(
           (value) => ({ kind: "choices", value }) as const,
         )
@@ -109,7 +116,12 @@ export function SetupRoutes(): ReactElement {
       },
       (error: unknown) => {
         if (controller.signal.aborted) return
-        setPage({ kind: "error", status: error instanceof SourceRequestError ? error.status : 500 })
+        setPage({
+          kind: "error",
+          status: error instanceof SourceRequestError ? error.status : 500,
+          localReview:
+            error instanceof SourceRequestError && error.code === "recovery-local-required",
+        })
       },
     )
     return () => controller.abort()
@@ -175,6 +187,10 @@ export function SetupRoutes(): ReactElement {
           if (!(readError instanceof Error)) throw readError
         }
       }
+      if (error instanceof SourceRequestError && error.refusal === "epub-inventory") {
+        setMessage(t("setup.epubInventory"))
+        return
+      }
       setMessage(
         error instanceof SourceRequestError && error.refusal !== null
           ? t("setup.schedulingBlocked", { code: error.refusal })
@@ -190,6 +206,17 @@ export function SetupRoutes(): ReactElement {
   return (
     <SourceFrame>
       <div>
+        {recovery && (
+          <RecoveryPanel
+            endpoint={endpoint}
+            value={recovery}
+            disabled={busy || !validSelection}
+            onChange={(value) => {
+              setRecovery(value)
+              setPage({ kind: "recovery" })
+            }}
+          />
+        )}
         {refusal && <PreparationRefusal failure={refusal} />}
         {message && (
           <p role="alert" ref={alert} tabIndex={-1}>
@@ -204,15 +231,28 @@ export function SetupRoutes(): ReactElement {
         {page.kind === "error" && (
           <section className="setup workspace-error">
             <h1>{t("setup.unavailable")}</h1>
-            <p>{selected === null ? t("room.missing.chooseStudy") : t("setup.stale")}</p>
-            <a href={sourceSetup}>{t("setup.back")}</a>
+            {page.localReview ? (
+              <p>
+                {locale === "ja"
+                  ? "復元はローカル版のみで行えます。管理者に依頼し、ローカル版で確認を終了または中止した後、新しいバックアップを復元してください。以前の送信許可は使えません。"
+                  : "Recovery is local only. Ask the library owner to finish or abandon review locally, then restore a fresh backup here. Earlier grants cannot be reused."}
+              </p>
+            ) : (
+              <>
+                <p>{selected === null ? t("room.missing.chooseStudy") : t("setup.stale")}</p>
+                <a href={sourceSetup}>{t("setup.back")}</a>
+              </>
+            )}
           </section>
         )}
         {page.kind === "choices" && (
           <ChoicesView value={page.value} onSubmit={create} busy={busy} />
         )}
         {page.kind === "review" && (
-          <ReviewView value={page.value} onDecision={decide} busy={busy} />
+          <>
+            <ReviewView value={page.value} onDecision={decide} busy={busy} />
+            <BookDiscovery key={page.value.setup.id} setup={page.value.setup.id} />
+          </>
         )}
         {page.kind === "result" && (
           <section className="setup">

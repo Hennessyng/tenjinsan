@@ -11,6 +11,7 @@ export {
   reviewedSourceBlocks,
 } from "./authorization.ts"
 export { defaultSettings, modelChoices, ProviderError, validateModel } from "./catalog.ts"
+export { matchesDeclaredResources } from "./epub-inventory.ts"
 export { selectedEvidence } from "./evidence.ts"
 export {
   LOCAL_CHATGPT_INFERENCE_POLICY,

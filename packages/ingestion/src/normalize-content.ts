@@ -39,7 +39,22 @@ const boundaries = new Set([
   "h6",
 ])
 
-export function chapterContent(root: XmlNode) {
+export function originalProse(root: XmlNode) {
+  const pieces: string[] = []
+  const collect = (node: XmlNode) => {
+    if (node.uri !== XHTML || blocked.has(node.name)) return
+    if (node.attributes.get("role") === "doc-pagebreak") return
+    if (node.attributes.get(`${EPUB}|type`)?.split(/\s+/u).includes("pagebreak")) return
+    for (const item of node.children) {
+      if (typeof item === "string") pieces.push(item)
+      else collect(item)
+    }
+  }
+  for (const body of children(root, "body")) collect(body)
+  return pieces.join("").replace(/\s+/gu, "")
+}
+
+export function chapterContent(root: XmlNode, image: (src: string | undefined) => void) {
   if (root.name !== "html" || root.uri !== XHTML) throw new NormalizationError("invalid-xml")
   const body = children(root, "body")[0]
   if (!body) throw new NormalizationError("invalid-xml")
@@ -60,6 +75,7 @@ export function chapterContent(root: XmlNode) {
   }
   const visit = (node: XmlNode) => {
     if (node.uri !== XHTML || blocked.has(node.name)) {
+      if (node.name === "img" && node.uri === XHTML) image(node.attributes.get("src"))
       omitted.push(node.name)
       return
     }

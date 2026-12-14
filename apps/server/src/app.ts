@@ -11,6 +11,8 @@ import type {
 } from "@reading-studio/storage"
 import { Hono } from "hono"
 import { configureBrief } from "./brief.ts"
+import { configureCheckedSummary } from "./checked-summary.ts"
+import { configureDiscovery } from "./discovery.ts"
 import { configureEvidence } from "./evidence.ts"
 import { configureFullBookPreparation } from "./full-book-preparation-api.ts"
 import type { FullBookServerRuntime } from "./full-book-runtime.ts"
@@ -187,6 +189,8 @@ export function createApp({
     })
   if (reviewStorage) configureRevisions(app, reviewStorage)
   if (reviewStorage) configureJobs(app, reviewStorage)
+  if (reviewStorage) configureCheckedSummary(app, reviewStorage)
+  if (reviewStorage) configureDiscovery(app, reviewStorage)
   if (reviewStorage)
     configureFullBookPreparation(app, reviewStorage, {
       local: localSubscriptionAccess(serverHost, security),

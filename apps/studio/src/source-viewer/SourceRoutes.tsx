@@ -54,14 +54,26 @@ function MissingSource(): ReactElement {
 
 function SourceReader({ revision }: { readonly revision: string }): ReactElement {
   const { t } = useLanguage()
-  const state = useSource(
-    `/api/source-reader/${encodeURIComponent(revision)}${window.location.search}`,
-    Reader,
-  )
+  const query = new URLSearchParams(window.location.search)
+  const setup = encodeURIComponent(query.get("setup") ?? "")
+  const passage = encodeURIComponent(query.get("passage") ?? "")
+  const ordinary = query.has("passage")
+    ? `/api/discovery/${setup}?revision=${encodeURIComponent(revision)}&passage=${passage}`
+    : `/api/source-reader/${encodeURIComponent(revision)}${window.location.search}`
+  const path = query.has("anchor")
+    ? `/api/checked-summaries/${encodeURIComponent(revision)}/${setup}${window.location.search}`
+    : ordinary
+  const state = useSource(path, Reader)
   useEffect(() => {
     if (state.kind !== "ready") return
-    const target = state.value.span?.blockId ?? "chapter-title"
+    const resource = state.value.normalization.resources[state.value.chapter]
+    const linked =
+      resource?.status === "included"
+        ? resource.blocks.find((block) => block.id === window.location.hash.slice(1))
+        : undefined
+    const target = state.value.span?.blockId ?? linked?.id ?? "chapter-title"
     document.getElementById(target)?.focus()
+    document.getElementById(target)?.querySelector("mark")?.scrollIntoView({ block: "center" })
   }, [state])
   if (state.kind === "loading")
     return (

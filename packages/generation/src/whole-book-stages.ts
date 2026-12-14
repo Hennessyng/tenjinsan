@@ -1,11 +1,13 @@
 import {
+  type ChapterPartMap,
   chapterFindings,
   contentDigest,
   type SourceSemanticDecision,
+  type StudySetupRevision,
   synthesisFindings,
 } from "@reading-studio/contracts"
 import type { StructuredStage } from "@reading-studio/providers"
-import { BookMapError } from "./book-map-output.ts"
+import { BookMapError, type SourceWindow } from "./book-map-output.ts"
 import { originalContext } from "./original-context.ts"
 import type { WholeBookContext } from "./whole-book-context.ts"
 import {
@@ -39,8 +41,28 @@ export function completedSynthesis(context: WholeBookContext) {
   const output = context.output("synthesis", SynthesisOutput)
   if (!output) return null
   const maps = completedMaps(context)
+  return linkSynthesis({
+    output,
+    maps,
+    ranges: context.approved,
+    groups: context.scope.groups?.map((group) => group.id),
+    setup: context.setup,
+    id: context.id("synthesis"),
+  })
+}
+
+export function linkSynthesis(input: {
+  readonly output: Pick<NonNullable<ReturnType<WholeBookContext["output"]>>, "strategy"> & {
+    readonly data: ReturnType<typeof SynthesisOutput.parse>
+  }
+  readonly maps: readonly ChapterPartMap[]
+  readonly ranges: readonly SourceWindow[]
+  readonly groups: readonly string[] | undefined
+  readonly setup: StudySetupRevision
+  readonly id: string
+}) {
+  const { output, maps, ranges, setup } = input
   const known = maps.flatMap(chapterFindings).flatMap((finding) => finding.sources)
-  const ranges = context.approved
   const link = (
     kind:
       | "thesis"
@@ -64,16 +86,13 @@ export function completedSynthesis(context: WholeBookContext) {
           throw new BookMapError("invalid-citation")
       return linkedStatement({
         statement,
-        id: `${context.id("synthesis")}-${kind}-${index}`,
-        setup: context.setup,
-        editionId: context.setup.editionId,
+        id: `${input.id}-${kind}-${index}`,
+        setup,
+        editionId: setup.editionId,
         ranges,
       })
     })
-  if (
-    JSON.stringify(output.data.representedGroupIds) !==
-    JSON.stringify(context.scope.groups?.map((group) => group.id))
-  )
+  if (JSON.stringify(output.data.representedGroupIds) !== JSON.stringify(input.groups))
     throw new BookMapError("invalid-citation")
   return {
     strategy: output.strategy ?? "complete-maps",

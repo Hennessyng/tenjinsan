@@ -15,6 +15,7 @@ import { z } from "zod"
 import type { StorageContext } from "./database.ts"
 import { ContractBoundaryError } from "./errors.ts"
 import type { OutlineRepository } from "./outlines.ts"
+import { recoveryPending } from "./recovery-lineage.ts"
 import { ReviewRepository } from "./reviews.ts"
 import type { PublicationRepository } from "./workflow-publication.ts"
 
@@ -50,18 +51,19 @@ export class PublicationOutputs {
     const lesson = this.context.sqlite
       .prepare("SELECT record_json FROM lesson_revisions WHERE id = ?")
       .get(publication.lessonRevisionId)
-    const outline = lesson
+    const lineage = lesson
       ? z
-          .object({ outlineRevisionId: z.string() })
-          .parse(JSON.parse(rowSchema.parse(lesson).record_json)).outlineRevisionId
+          .object({ outlineRevisionId: z.string(), setupRevisionId: z.string() })
+          .parse(JSON.parse(rowSchema.parse(lesson).record_json))
       : null
     return (
       current?.id === evidence.draft.id &&
       JSON.stringify(current) === JSON.stringify(evidence.draft) &&
       reviews.latestLessonId(evidence.draft.studyId) === publication.lessonRevisionId &&
       publication.approval.rendererVersion === PUBLICATION_RENDERER &&
-      outline !== null &&
-      this.outlines.approved(outline) !== null
+      lineage !== null &&
+      !recoveryPending(this.context, lineage.setupRevisionId) &&
+      this.outlines.approved(lineage.outlineRevisionId) !== null
     )
   }
 

@@ -4,8 +4,10 @@ import { useLanguage } from "../i18n/LanguageProvider.tsx"
 import { SelectedLibraryStudy } from "../library/client.ts"
 import { SourceRequestError, sourceCommand, sourceRequest } from "../source-viewer/client.ts"
 import { SourceFrame } from "../source-viewer/SourceRoutes.tsx"
+import { CheckedReader } from "./CheckedReader.tsx"
 import { type JobStatus as Job, JobList, JobStatus } from "./client.ts"
 import { JobEntry } from "./JobEntry.tsx"
+import { PrimaryProgress } from "./PrimaryProgress.tsx"
 
 export function JobRoutes(): ReactElement {
   const { t } = useLanguage()
@@ -127,6 +129,11 @@ export function JobRoutes(): ReactElement {
       setBusy(false)
     }
   }
+  const reader = jobs?.find(
+    (job) =>
+      job.checkedReader &&
+      (scopedSetupId !== null ? job.setupRevisionId === scopedSetupId : job.studyId === studyId),
+  )
   return (
     <SourceFrame>
       <section className="job-ledger">
@@ -135,6 +142,16 @@ export function JobRoutes(): ReactElement {
         <p>{t("jobs.intro")}</p>
         <p>{t("jobs.charges")}</p>
         {scopedSetupId !== null && <p role="status">{t("jobs.scopedSetup")}</p>}
+        {reader && !error && (
+          <>
+            <PrimaryProgress
+              key={`progress-${reader.setupRevisionId}`}
+              job={reader}
+              jobs={jobs ?? []}
+            />
+            <CheckedReader key={reader.setupRevisionId} job={reader} />
+          </>
+        )}
         {error && (
           <p role="alert" ref={alert} tabIndex={-1}>
             {error}

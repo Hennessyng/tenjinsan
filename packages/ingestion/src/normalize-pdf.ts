@@ -33,5 +33,16 @@ export async function normalizePdf(bytes: Buffer): Promise<ExtractedDocument> {
       role: "main-chapter" as const,
       reason: omissionReasons.get(chapter.path) ?? "no-selectable-text",
     }))
-  return { chapters, skipped, pages: [], coverage: skipped.length ? "partial" : "complete" }
+  const originals = result.pages.map((text, index) => ({
+    path: `pdf/page-${index + 1}`,
+    role: "main-chapter" as const,
+    text: text.trim() ? text : "",
+  }))
+  return {
+    originals,
+    chapters,
+    skipped,
+    pages: [],
+    coverage: skipped.length ? "partial" : "complete",
+  }
 }

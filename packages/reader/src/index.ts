@@ -13,7 +13,7 @@ import {
   practiceSection,
   teachingState,
 } from "./primitives.ts"
-import { sceneFigure } from "./scene-figure.ts"
+import { evidenceReturns, sceneFigure } from "./scene-figure.ts"
 import { sceneRuntime } from "./scene-script.ts"
 import { sceneStyles } from "./scene-styles.ts"
 import { spatialRuntime } from "./spatial-script.ts"
@@ -29,7 +29,7 @@ export {
   teachingState,
 } from "./primitives.ts"
 export { privateReaderDocument, privateReaderRuntime } from "./private.ts"
-export { sceneFigure } from "./scene-figure.ts"
+export { evidenceReturns, sceneFigure } from "./scene-figure.ts"
 export { sceneRuntime } from "./scene-script.ts"
 export { sceneStyles } from "./scene-styles.ts"
 export { spatialRuntime } from "./spatial-script.ts"
@@ -98,7 +98,9 @@ export function readerDocument(input: unknown, delivery: ReaderDelivery = {}) {
         ${
           section.sourceNotes.length
             ? html`<ol>${section.sourceNotes.map(
-                (note) => html`<li><h4 class="pair-label">${pairedLabel(note.title)}</h4>
+                (
+                  note,
+                ) => html`<li>${evidenceReturns(section.scenes, note.id)}<h4 class="pair-label">${pairedLabel(note.title)}</h4>
           <p class="locator">${note.locator}</p>${note.quotation ? html`<blockquote>${note.quotation}</blockquote>` : html``}${pairedText(note.note)}</li>`,
               )}</ol>`
             : html`<p>${fixedUiBlock("reader.noSources", ui)}</p>`

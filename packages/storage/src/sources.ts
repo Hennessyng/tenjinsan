@@ -38,6 +38,7 @@ export type StudyRecord = {
 }
 
 export interface SourceRepository {
+  epubRecheck(id: NormalizationRecord["id"]): ReturnType<SourcePersistence["epubRecheck"]>
   getInstallation(input: unknown): ReturnType<SourceReader["getInstallation"]>
   getLatestSetup(input: unknown): SetupRecord | null
   listDocuments(input: unknown): ReturnType<SourceReader["listDocuments"]>
@@ -74,6 +75,9 @@ export class SqliteSourceRepository implements SourceRepository {
 
   persistDocument(input: unknown) {
     return this.#persistence.persistDocument(input)
+  }
+  epubRecheck(id: NormalizationRecord["id"]) {
+    return this.#persistence.epubRecheck(id)
   }
   appendSpan(input: unknown) {
     return this.#persistence.appendSpan(input)

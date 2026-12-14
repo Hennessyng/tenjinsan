@@ -12,6 +12,7 @@ import { FullBookManagedConsents } from "./full-book-managed-consent.ts"
 import { FullBookManagedRunner } from "./full-book-managed-runner.ts"
 import { FullBookRecoveryRepository } from "./full-book-recovery.ts"
 import { InterviewRepository } from "./interviews.ts"
+import { KnowledgeHistory } from "./knowledge-history.ts"
 import { ensureLibraryOwner } from "./library-owner.ts"
 import { LiveStudyBudget } from "./live-budget-admin.ts"
 import type { LiveStudyGuard } from "./live-study-guard.ts"
@@ -22,8 +23,10 @@ import {
   releaseMaintenanceInstance,
 } from "./maintenance-process-lock.ts"
 import { OutlineRepository } from "./outlines.ts"
+import { ProseIndexes } from "./prose-indexes.ts"
 import { ProviderConnections } from "./provider-connections.ts"
 import { PublicationOutputs } from "./publication-outputs.ts"
+import { ReaderDirections } from "./reader-directions.ts"
 import { parseInput, readProperty } from "./records.ts"
 import { ReviewRepository } from "./reviews.ts"
 import { RevisionRepository } from "./revisions.ts"
@@ -61,6 +64,9 @@ export type StorageCounts = {
 }
 
 export interface Storage {
+  readonly knowledge: KnowledgeHistory
+  readonly directions: ReaderDirections
+  readonly proseIndexes: ProseIndexes
   readonly fullBookRecovery: FullBookRecoveryRepository
   readonly fullBookManaged: FullBookManagedRunner
   readonly fullBookManagedConsents: FullBookManagedConsents
@@ -101,6 +107,9 @@ function countRows(context: StorageContext, table: string): number {
 }
 
 class SqliteStorage implements Storage {
+  readonly knowledge: KnowledgeHistory
+  readonly directions: ReaderDirections
+  readonly proseIndexes: ProseIndexes
   readonly fullBookRecovery: FullBookRecoveryRepository
   readonly fullBookManaged: FullBookManagedRunner
   readonly fullBookManagedConsents: FullBookManagedConsents
@@ -132,6 +141,8 @@ class SqliteStorage implements Storage {
     privateDataRoot: string,
   ) {
     this.liveStudyGuard = context.liveStudyGuard
+    this.proseIndexes = new ProseIndexes(context)
+    this.directions = new ReaderDirections(context)
     this.liveStudyBudget = new LiveStudyBudget(context.sqlite)
     this.providerConnections = new ProviderConnections(privateDataRoot)
     this.setupScheduling = new SetupSchedulingRepository(context)
@@ -147,6 +158,7 @@ class SqliteStorage implements Storage {
     this.maintenance = new MaintenanceAdmission(context)
     const sources = new SqliteSourceRepository(context)
     this.fullBookConsent = new FullBookConsentRepository(context, sources)
+    this.knowledge = new KnowledgeHistory(context, sources, this.fullBookConsent)
     this.fullBookExecution = new FullBookExecutionRepository(context, this.fullBookConsent)
     this.fullBookManagedConsents = new FullBookManagedConsents(context, this.fullBookConsent)
     this.fullBookRecovery = new FullBookRecoveryRepository(context, this.fullBookManagedConsents)

@@ -8,6 +8,7 @@ import {
 import { ProviderReceipt } from "@reading-studio/providers"
 import type { Storage } from "@reading-studio/storage"
 import { z } from "zod"
+import { checkedReaderSetup } from "./checked-summary.ts"
 import { jobReviewUrl } from "./job-inference-review.ts"
 import { sourceSemanticSupport } from "./job-source-support.ts"
 
@@ -23,6 +24,7 @@ export const OwnerJob = z.strictObject({
   id: z.string(),
   studyId: z.string(),
   sourceRevisionId: z.string(),
+  checkedReader: z.literal(true).optional(),
   setupRevisionId: z.string(),
   inputRevisionId: z.string(),
   stage: z.string(),
@@ -146,14 +148,7 @@ function projectOwnerJob(storage: Storage, job: Job, setupCalls: number) {
   const coverage = attempts.flatMap((attempt) => {
     const body = storage.execution.getAttemptReceipt(attempt.id)
     if (!body) return []
-    let value: unknown
-    try {
-      value = JSON.parse(new TextDecoder().decode(body))
-    } catch (error) {
-      if (error instanceof SyntaxError) return []
-      throw error
-    }
-    const receipt = ProviderReceipt.safeParse(value)
+    const receipt = ProviderReceipt.safeParse(receiptJson(new TextDecoder().decode(body)))
     return receipt.success && receipt.data.inputCoverage ? [receipt.data.inputCoverage] : []
   })
   const outline = job.stage === "lesson" ? storage.outlines.approved(job.inputRevisionId) : null
@@ -200,6 +195,9 @@ function projectOwnerJob(storage: Storage, job: Job, setupCalls: number) {
     id: job.id,
     studyId: setup.studyId,
     sourceRevisionId: setup.analysis.normalizationRevisionId,
+    ...(job.stage === "analysis" && checkedReaderSetup(storage, setup)
+      ? { checkedReader: true }
+      : {}),
     setupRevisionId: job.setupRevisionId,
     inputRevisionId: job.inputRevisionId,
     stage: job.stage,

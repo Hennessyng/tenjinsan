@@ -1,4 +1,8 @@
-import { COVERAGE_VERIFICATION_VERSION, CoverageMapReferences } from "@reading-studio/contracts"
+import {
+  COVERAGE_VERIFICATION_VERSION,
+  ContentId,
+  CoverageMapReferences,
+} from "@reading-studio/contracts"
 import type { StructuredRequest } from "@reading-studio/providers"
 import { z } from "zod"
 import { WholeBookAdapter } from "../../../apps/worker/tests/whole-book-fixture.ts"
@@ -14,7 +18,7 @@ const Envelope = z.object({
   verificationVersion: z.string().optional(),
   scope: z.object({ kind: z.enum(["window", "synthesis"]) }).optional(),
   map: CoverageMapReferences.nullable().optional(),
-  interpretations: z.array(z.object({ id: z.string() })).optional(),
+  interpretations: z.array(z.object({ id: ContentId })).optional(),
 })
 
 export class CoverageControlAdapter extends WholeBookAdapter {
@@ -57,7 +61,7 @@ export class CoverageControlAdapter extends WholeBookAdapter {
     const window = input.scope?.kind === "window"
     const source = originals[0]
     if (!source) throw new TypeError("Missing source-bound scripted check")
-    const verdict = (id: string) => {
+    const verdict = (id: ContentId) => {
       if (!window) return "supported"
       switch (this.state) {
         case "not-addressed":
