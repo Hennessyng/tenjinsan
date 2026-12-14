@@ -155,7 +155,7 @@ export async function normalizeDocx(file: FileHandle): Promise<ExtractedDocument
   const manifest = [...files.keys()]
     .filter((path) => png && /^word\/media\/[^/]+\.png$/iu.test(path) && !overrides.has(`/${path}`))
     .map((path) => ({ path, media: "image/png" }))
-  const { assets, record } = epubAssets(files, manifest)
+  const { assets, record, accounting } = epubAssets(files, manifest)
   for (const path of [main, ...[...files.keys()].filter((path) => path !== main).sort()]) {
     const root = documents.get(path)
     if (root && (path === main || ancillary.test(path))) {
@@ -187,6 +187,7 @@ export async function normalizeDocx(file: FileHandle): Promise<ExtractedDocument
   }
   return {
     assets,
+    imageCounts: accounting(),
     originals,
     chapters,
     skipped,

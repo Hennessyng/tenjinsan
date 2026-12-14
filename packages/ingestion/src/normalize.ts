@@ -56,7 +56,7 @@ export async function normalizeEpub(file: FileHandle) {
     })
   }
   const skipped: Skipped[] = []
-  const { assets, record } = epubAssets(files, items.values())
+  const { assets, record, accounting } = epubAssets(files, items.values())
   const chapters: Chapter[] = []
   const used = new Set<string>()
   let coverage: "complete" | "partial" = "complete"
@@ -116,5 +116,14 @@ export async function normalizeEpub(file: FileHandle) {
       if (item.media === "application/xhtml+xml") coverage = "partial"
     }
   }
-  return { chapters, ...links, skipped, coverage, inventory, originals, assets }
+  return {
+    chapters,
+    ...links,
+    skipped,
+    coverage,
+    inventory,
+    originals,
+    assets,
+    imageCounts: accounting(),
+  }
 }

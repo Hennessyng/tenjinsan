@@ -1,8 +1,10 @@
 import type { RecoveryAsset, SourceBlock } from "@reading-studio/contracts"
 import type { z } from "zod"
+import type { epubAssets } from "./epub-assets.ts"
 
 export type DocumentBlock = Omit<z.infer<typeof SourceBlock>, "id"> & { readonly fragment?: string }
 export type ExtractedDocument = {
+  readonly imageCounts?: ReturnType<ReturnType<typeof epubAssets>["accounting"]>
   readonly assets?: readonly RecoveryAsset[]
   readonly originals: readonly {
     readonly path: string

@@ -32,6 +32,11 @@ const Options = z.strictObject({
 const normalizerVersions = { epub: 2, docx: 3, txt: 2, pdf: 5 } as const
 
 export async function prepareSourceDocument(file: FileHandle, input: unknown) {
+  const { edition, normalization } = await measureSourceDocument(file, input)
+  return { edition, normalization }
+}
+
+export async function measureSourceDocument(file: FileHandle, input: unknown) {
   const parsed = Options.parse(input)
   const options = {
     ...parsed,
@@ -103,7 +108,7 @@ export async function prepareSourceDocument(file: FileHandle, input: unknown) {
         originalHash,
         options.parserVersion,
         options.normalizerVersion,
-        normalized.assets?.length ? "inventory-4-png-jpeg" : "inventory-1",
+        normalized.assets?.length ? "inventory-5-unique" : "inventory-1",
         ...(losses.length ? ["inventory-loss-2", losses] : []),
       ]),
     )
@@ -203,5 +208,5 @@ export async function prepareSourceDocument(file: FileHandle, input: unknown) {
     ...(normalized.assets?.length ? { assets: normalized.assets } : {}),
     omissions: omissions.map(({ path, reason }) => ({ path, reason })),
   })
-  return { edition, normalization }
+  return { edition, normalization, imageCounts: normalized.imageCounts }
 }
