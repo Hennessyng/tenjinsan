@@ -10,6 +10,8 @@ import type Database from "better-sqlite3"
 import { z } from "zod"
 import { digest } from "./backup-records.ts"
 import { BackupError, columns, Row, tableNamed } from "./backup-schema.ts"
+import { history } from "./knowledge-record.ts"
+import { validateDirections } from "./reader-directions.ts"
 
 const JsonRow = z.object({ record_json: z.string() })
 export function verifySourceGraph(sqlite: Database.Database): void {
@@ -69,10 +71,19 @@ export function verifySourceGraph(sqlite: Database.Database): void {
   }
   for (const raw of sqlite.prepare("SELECT record_json FROM setup_revisions").all()) {
     const setup = StudySetupRevision.parse(JSON.parse(JsonRow.parse(raw).record_json))
-    NormalizedStudySetup.parse({
+    const bound = NormalizedStudySetup.parse({
       setup,
       normalization: normalizations.get(setup.analysis.normalizationRevisionId),
     })
+    history(sqlite, { setup, source: bound.normalization })
+    validateDirections(
+      sqlite
+        .prepare(
+          `SELECT scope, revision, choice, decision FROM reader_directions
+           WHERE setup_id=? ORDER BY scope, revision`,
+        )
+        .all(setup.id),
+    )
   }
   for (const raw of sqlite.prepare("SELECT id, record_json FROM source_spans").all()) {
     const row = z.object({ id: z.string(), record_json: z.string() }).parse(raw)

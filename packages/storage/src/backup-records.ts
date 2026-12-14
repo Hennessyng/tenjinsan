@@ -134,7 +134,7 @@ export function snapshot(sqlite: Database.Database, blobs: PrivateBlobStore): Pa
   })
   return {
     version: 1,
-    schemaVersion: 12,
+    schemaVersion: 13,
     ownerHandle: OWNER_HANDLE,
     tables,
     history,

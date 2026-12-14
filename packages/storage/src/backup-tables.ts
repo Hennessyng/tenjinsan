@@ -1,6 +1,7 @@
 import * as C from "@reading-studio/contracts"
 import type { z } from "zod"
 import { FULL_BOOK_IMPORT_TABLE } from "./full-book-portable-schema.ts"
+import { KnowledgeRecord } from "./knowledge-record.ts"
 
 export type Table = {
   readonly name: string
@@ -213,14 +214,25 @@ const BUDGET_TABLES: readonly Table[] = [
       "authorization_id budget_id study_id setup_revision_id target_json setup_hash attempt_limit#",
   },
 ]
-export const TABLES: readonly Table[] = [...LEGACY_TABLES, ...BUDGET_TABLES, FULL_BOOK_IMPORT_TABLE]
-export function archiveTables(version: 10 | 11 | 12): readonly Table[] {
+const version12 = [...LEGACY_TABLES, ...BUDGET_TABLES, FULL_BOOK_IMPORT_TABLE]
+export const TABLES: readonly Table[] = [
+  ...version12,
+  { name: "reader_directions", columns: "setup_id scope revision# decision choice" },
+  {
+    name: "knowledge_history",
+    columns: "id setup_id revision# record_json",
+    record: KnowledgeRecord,
+  },
+]
+export function archiveTables(version: 10 | 11 | 12 | 13): readonly Table[] {
   switch (version) {
     case 10:
       return LEGACY_TABLES
     case 11:
       return [...LEGACY_TABLES, ...BUDGET_TABLES]
     case 12:
+      return version12
+    case 13:
       return TABLES
     default:
       return C.assertNever(version)

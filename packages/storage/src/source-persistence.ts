@@ -2,8 +2,10 @@ import { createHash } from "node:crypto"
 import {
   BookEdition,
   Digest,
+  epubTextHash,
   LocatedSourceSpan,
   NormalizationRevision,
+  normalizedSpineHash,
   SourceSpan,
   TransmissionGrant,
 } from "@reading-studio/contracts"
@@ -12,6 +14,7 @@ import { z } from "zod"
 import type { StorageContext } from "./database.ts"
 import { ContractBoundaryError } from "./errors.ts"
 import { decodeRecord, encodeRecord, parseInput, writeRecord } from "./records.ts"
+import { recoveryPending } from "./recovery-lineage.ts"
 import { transmissionGrants } from "./schema/source.ts"
 import { sourceSpans } from "./schema/source-spans.ts"
 import type { SourceRepository } from "./sources.ts"
@@ -26,6 +29,8 @@ export class SourcePersistence {
 
   appendGrant(input: unknown) {
     const record = parseInput(TransmissionGrant, input, "transmission grant")
+    if (recoveryPending(this.context, record.setupRevisionId))
+      throw new ContractBoundaryError("recovery requires new source review")
     return writeRecord("transmission grant", record.id, () => {
       this.context.db
         .insert(transmissionGrants)
@@ -40,6 +45,17 @@ export class SourcePersistence {
         .run()
       return record
     })
+  }
+
+  epubRecheck(id: NormalizationRevision["id"]) {
+    const row = this.context.sqlite
+      .prepare(
+        "SELECT spine_hash AS epubSpineHash, text_hash AS epubTextHash FROM epub_rechecks WHERE normalization_id=?",
+      )
+      .get(id)
+    return row === undefined
+      ? null
+      : z.object({ epubSpineHash: Digest, epubTextHash: Digest }).parse(row)
   }
 
   persistDocument(input: unknown) {
@@ -65,6 +81,26 @@ export class SourcePersistence {
             record: document.normalization,
             parentRevisionId: null,
           })
+        const fresh = document.edition
+        if (
+          fresh.format === "epub" &&
+          fresh.epubSpineHash &&
+          fresh.epubTextHash &&
+          (!edition.epubSpineHash || !edition.epubTextHash) &&
+          !this.epubRecheck(normalization.id)
+        ) {
+          const included = normalization.resources.filter((r) => r.status === "included")
+          if (
+            fresh.epubSpineHash !== normalizedSpineHash(normalization) ||
+            fresh.epubTextHash !== epubTextHash(edition.originalHash, included)
+          )
+            throw new ContractBoundaryError("EPUB recheck mismatch")
+          this.context.sqlite
+            .prepare(
+              "INSERT INTO epub_rechecks(normalization_id, spine_hash, text_hash) VALUES (?, ?, ?)",
+            )
+            .run(normalization.id, fresh.epubSpineHash, fresh.epubTextHash)
+        }
         return { edition, normalization }
       },
       { behavior: "immediate" },

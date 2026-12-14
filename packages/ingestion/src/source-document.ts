@@ -3,6 +3,8 @@ import type { FileHandle } from "node:fs/promises"
 import {
   BookEdition,
   Digest,
+  epubSpineHash,
+  epubTextHash,
   NormalizationRevision,
   ResourcePath,
   stableBlockId,
@@ -12,6 +14,7 @@ import { z } from "zod"
 import { ArchiveError } from "./archive-policy.ts"
 import type { ExtractedDocument } from "./document-model.ts"
 import { assertNever, checkTextLimit, inputByteLimit } from "./document-policy.ts"
+import { inventoryLosses } from "./inventory-losses.ts"
 import { normalizeEpub } from "./normalize.ts"
 import { normalizeDocx } from "./normalize-docx.ts"
 import { normalizePdf } from "./normalize-pdf.ts"
@@ -48,18 +51,15 @@ export async function prepareSourceDocument(file: FileHandle, input: unknown) {
     if (options.format === "txt" || options.format === "pdf") textBytes.push(Buffer.from(chunk))
   }
   const originalHash = Digest.parse(hash.digest("hex"))
-  const edition = BookEdition.parse({
-    id: `edition-${originalHash}`,
-    originalHash,
-    originalBlobHash: originalHash,
-    title: options.title,
-    format: options.format,
-  })
+  let spineHash: BookEdition["epubSpineHash"]
   let normalized: ExtractedDocument
   switch (options.format) {
-    case "epub":
-      normalized = await normalizeEpub(file)
+    case "epub": {
+      const epub = await normalizeEpub(file)
+      spineHash = epubSpineHash(originalHash, epub.inventory)
+      normalized = epub
       break
+    }
     case "txt":
       normalized = normalizeTxt(Buffer.concat(textBytes))
       break
@@ -72,6 +72,22 @@ export async function prepareSourceDocument(file: FileHandle, input: unknown) {
     default:
       return assertNever(options.format)
   }
+  const edition = BookEdition.parse({
+    id: `edition-${originalHash}`,
+    originalHash,
+    originalBlobHash: originalHash,
+    title: options.title,
+    format: options.format,
+    ...(spineHash
+      ? {
+          epubSpineHash: spineHash,
+          epubTextHash: epubTextHash(
+            originalHash,
+            normalized.chapters.filter((chapter) => chapter.blocks.length > 0),
+          ),
+        }
+      : {}),
+  })
   if (!normalized.chapters.some((chapter) => chapter.blocks.some((block) => block.text.trim())))
     throw new NormalizationError("empty-text")
   let characters = 0
@@ -79,8 +95,16 @@ export async function prepareSourceDocument(file: FileHandle, input: unknown) {
   const omissions = normalized.skipped.filter(
     (item) => item.role || item.reason.startsWith("removed:"),
   )
+  omissions.push(...inventoryLosses(normalized, options.format))
   const id = createHash("sha256")
-    .update(JSON.stringify([originalHash, options.parserVersion, options.normalizerVersion]))
+    .update(
+      JSON.stringify([
+        originalHash,
+        options.parserVersion,
+        options.normalizerVersion,
+        normalized.assets?.length ? "inventory-4-png-jpeg" : "inventory-1",
+      ]),
+    )
     .digest("hex")
   const pageLabels = new Map(
     normalized.pages.map((page) => [JSON.stringify([page.path, page.fragment]), page.label]),
@@ -157,7 +181,7 @@ export async function prepareSourceDocument(file: FileHandle, input: unknown) {
       }
     },
   )
-  for (const skipped of normalized.skipped) {
+  for (const skipped of omissions) {
     if (skipped.role && !resources.some((resource) => resource.path === skipped.path))
       resources.push({
         path: ResourcePath.parse(skipped.path),
@@ -174,6 +198,7 @@ export async function prepareSourceDocument(file: FileHandle, input: unknown) {
     normalizerVersion: options.normalizerVersion,
     coverage: omissions.length ? "partial" : normalized.coverage,
     resources,
+    ...(normalized.assets?.length ? { assets: normalized.assets } : {}),
     omissions: omissions.map(({ path, reason }) => ({ path, reason })),
   })
   return { edition, normalization }

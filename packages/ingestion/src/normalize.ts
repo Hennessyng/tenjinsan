@@ -1,6 +1,7 @@
 import type { FileHandle } from "node:fs/promises"
 import { ArchiveError, DEFAULT_ARCHIVE_LIMITS } from "./archive-policy.ts"
-import { chapterContent, type TextBlock } from "./normalize-content.ts"
+import { epubAssets } from "./epub-assets.ts"
+import { chapterContent, originalProse, type TextBlock } from "./normalize-content.ts"
 import { navigation } from "./normalize-navigation.ts"
 import { children, NormalizationError, reference, xml } from "./normalize-xml.ts"
 import { inspectZip } from "./zip-inspection.ts"
@@ -55,12 +56,13 @@ export async function normalizeEpub(file: FileHandle) {
     })
   }
   const skipped: Skipped[] = []
+  const { assets, record } = epubAssets(files, items.values())
   const chapters: Chapter[] = []
   const used = new Set<string>()
   let coverage: "complete" | "partial" = "complete"
   const refs = children(spine, "itemref")
   if (refs.length === 0) throw new NormalizationError("invalid-package")
-  for (const ref of refs) {
+  const spineItems = refs.map((ref) => {
     const item = items.get(ref.attributes.get("idref") ?? "")
     if (!item || used.has(item.path)) throw new NormalizationError("invalid-package")
     used.add(item.path)
@@ -68,7 +70,15 @@ export async function normalizeEpub(file: FileHandle) {
     if (linear !== undefined && linear !== "yes" && linear !== "no")
       throw new NormalizationError("invalid-package")
     const role: Role = linear === "no" || item.nav ? "supplementary" : "main-chapter"
-    if (!files.has(item.path) || item.media !== "application/xhtml+xml") {
+    return { item, role }
+  })
+  const inventory = spineItems
+    .filter(({ item }) => files.has(item.path) && item.media === "application/xhtml+xml")
+    .map(({ item, role }) => ({ path: item.path, role }))
+  const eligible = new Set(inventory.map((entry) => entry.path))
+  const originals: { readonly path: string; readonly role: Role; readonly text: string }[] = []
+  for (const { item, role } of spineItems) {
+    if (!eligible.has(item.path)) {
       coverage = "partial"
       skipped.push({
         path: item.path,
@@ -77,7 +87,9 @@ export async function normalizeEpub(file: FileHandle) {
       })
       continue
     }
-    const content = chapterContent(document(item.path, "xhtml"))
+    const root = document(item.path, "xhtml")
+    originals.push({ path: item.path, role, text: originalProse(root) })
+    const content = chapterContent(root, (src) => record(item.path, src))
     chapters.push({ path: item.path, role, blocks: content.blocks })
     for (const name of new Set(content.omitted))
       skipped.push({ path: item.path, role, reason: `removed:${name}` })
@@ -104,5 +116,5 @@ export async function normalizeEpub(file: FileHandle) {
       if (item.media === "application/xhtml+xml") coverage = "partial"
     }
   }
-  return { chapters, ...links, skipped, coverage }
+  return { chapters, ...links, skipped, coverage, inventory, originals, assets }
 }

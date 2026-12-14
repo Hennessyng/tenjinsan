@@ -17,6 +17,8 @@ export const BookEdition = z
     originalBlobHash: Digest,
     title: Text,
     format: z.enum(["epub", "docx", "txt", "pdf"]).optional(),
+    epubSpineHash: Digest.optional(),
+    epubTextHash: Digest.optional(),
   })
   .refine(
     (edition) => edition.originalHash === edition.originalBlobHash,
@@ -68,6 +70,29 @@ const Resource = z
     }),
   ])
   .readonly()
+const occurrence = { order: Natural.positive(), resource: ResourcePath }
+export const RecoveryAsset = z
+  .discriminatedUnion("state", [
+    z.strictObject({
+      ...occurrence,
+      state: z.literal("unreviewed"),
+      path: ResourcePath,
+      digest: Digest,
+      bytes: Natural.positive().max(1_048_576),
+      dimensions: z
+        .strictObject({ width: Natural.positive().max(4096), height: Natural.positive().max(4096) })
+        .refine(({ width, height }) => width * height <= 4_194_304)
+        .readonly()
+        .optional(),
+    }),
+    z.strictObject({
+      ...occurrence,
+      state: z.enum(["unsafe", "unavailable", "unsupported", "over-limit"]),
+    }),
+  ])
+  .readonly()
+export type RecoveryAsset = z.infer<typeof RecoveryAsset>
+
 export const NormalizationRevision = z
   .strictObject({
     id: NormalizationRevisionId,
@@ -77,6 +102,7 @@ export const NormalizationRevision = z
     normalizerVersion: Text,
     coverage: z.enum(["complete", "partial"]),
     resources: z.array(Resource).min(1).readonly(),
+    assets: z.array(RecoveryAsset).min(1).max(256).readonly().optional(),
     omissions: z
       .array(z.strictObject({ path: ResourcePath, reason: Text }).readonly())
       .readonly()
@@ -84,6 +110,13 @@ export const NormalizationRevision = z
   })
   .superRefine((value, ctx) => {
     const paths = value.resources.map((resource) => resource.path)
+    if (value.assets) {
+      const images = new Set(
+        value.omissions?.filter((o) => o.reason === "removed:img").map((o) => o.path),
+      )
+      if (value.assets.some((a, i) => a.order !== i + 1 || !images.has(a.resource)))
+        ctx.addIssue({ code: "custom", message: "unlinked recovery occurrence" })
+    }
     const blocks = value.resources.flatMap((resource) =>
       resource.status === "included" ? resource.blocks.map((block) => block.id) : [],
     )

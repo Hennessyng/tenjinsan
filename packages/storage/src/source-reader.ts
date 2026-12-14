@@ -20,6 +20,7 @@ import { asc, desc, eq, sql } from "drizzle-orm"
 import type { StorageContext } from "./database.ts"
 import { StoredRecordError } from "./errors.ts"
 import { decodeRecord, parseInput } from "./records.ts"
+import { recoveryPending } from "./recovery-lineage.ts"
 import {
   bookEditions,
   installations,
@@ -117,9 +118,8 @@ export class SourceReader {
       .from(transmissionGrants)
       .where(eq(transmissionGrants.id, id))
       .get()
-    return row === undefined
-      ? null
-      : decodeRecord(TransmissionGrant, row.recordJson, "transmission grant", id)
+    if (!row || recoveryPending(this.context, row.setupRevisionId)) return null
+    return decodeRecord(TransmissionGrant, row.recordJson, "transmission grant", id)
   }
 
   listActiveGrants(): readonly GrantRecord[] {
@@ -128,6 +128,7 @@ export class SourceReader {
       .from(transmissionGrants)
       .where(eq(transmissionGrants.kind, "active"))
       .all()
+      .filter((row) => !recoveryPending(this.context, row.setupRevisionId))
       .map((row) => decodeRecord(TransmissionGrant, row.recordJson, "transmission grant", row.id))
   }
 

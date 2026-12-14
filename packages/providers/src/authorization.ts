@@ -11,6 +11,7 @@ import {
 } from "@reading-studio/contracts"
 import type { Storage } from "@reading-studio/storage"
 import { ProviderError, validateModel } from "./catalog.ts"
+import { matchesDeclaredResources } from "./epub-inventory.ts"
 import { requireAuthorizedInference, requireManagedChatGPT } from "./inference-policy.ts"
 import type { VerifiedRouteCapacity } from "./request-capacity.ts"
 
@@ -92,6 +93,8 @@ export function authorizeSetupSource(authority: ProviderAuthority, job: Job) {
   const normalization = sources.getNormalization(approved.analysis.normalizationRevisionId)
   const linked = NormalizedStudySetup.safeParse({ setup: approved, normalization })
   if (!linked.success) throw new ProviderError("unauthorized")
+  if (!matchesDeclaredResources(sources, approved, linked.data.normalization, "existing-grant"))
+    throw new ProviderError("unauthorized")
   validateModel(job.provider, job.model, approved.analysis.settings)
   const blocks = reviewedSourceBlocks(approved, linked.data.normalization)
   return { setup: approved, blocks, normalization: linked.data.normalization, capacity }

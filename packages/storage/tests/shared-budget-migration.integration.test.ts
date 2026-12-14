@@ -22,6 +22,10 @@ it("blocks an upgraded owner's sends, arming and claims until all migration guar
   const before = item.history()
   const db = new Database(item.fixture.options.databasePath)
   const tables = [
+    "knowledge_history",
+    "prose_indexes",
+    "reader_directions",
+    "epub_rechecks",
     "full_book_recovery_uses",
     "full_book_recoveries",
     "full_book_not_needed",
@@ -66,7 +70,7 @@ it("blocks an upgraded owner's sends, arming and claims until all migration guar
     for (const table of tables) db.exec(`DROP TABLE IF EXISTS ${table}`)
     expect(
       db.prepare("DELETE FROM __drizzle_migrations WHERE created_at>=1791048438982").run().changes,
-    ).toBe(7)
+    ).toBe(12)
   } finally {
     db.close()
   }

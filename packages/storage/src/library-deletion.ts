@@ -19,7 +19,7 @@ const ForeignKey = z.object({
   from: z.string(),
   to: z.string(),
 })
-const domainTables = [...TABLES.map((table) => table.name), "backup_history"]
+const domainTables = [...TABLES.map((table) => table.name), "backup_history", "prose_indexes"]
 
 function storedHashes(sqlite: Database.Database): ReadonlySet<string> {
   const tables = TABLES.filter((table) => table.record).map((table) => ({
