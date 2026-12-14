@@ -95,7 +95,8 @@ export async function prepareSourceDocument(file: FileHandle, input: unknown) {
   const omissions = normalized.skipped.filter(
     (item) => item.role || item.reason.startsWith("removed:"),
   )
-  omissions.push(...inventoryLosses(normalized, options.format))
+  const losses = inventoryLosses(normalized, options.format)
+  omissions.push(...losses)
   const id = createHash("sha256")
     .update(
       JSON.stringify([
@@ -103,6 +104,7 @@ export async function prepareSourceDocument(file: FileHandle, input: unknown) {
         options.parserVersion,
         options.normalizerVersion,
         normalized.assets?.length ? "inventory-4-png-jpeg" : "inventory-1",
+        ...(losses.length ? ["inventory-loss-2", losses] : []),
       ]),
     )
     .digest("hex")

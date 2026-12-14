@@ -91,6 +91,8 @@ export function configureDiscovery(app: Hono<AppEnvironment>, storage: Storage) 
       if (!row || !edition || edition.id !== source.editionId) return missing()
       const original = originalPassage(source, row)
       if (!original) return missing()
+      if (context.req.query("return") === "1")
+        return context.json({ index: identity, study: setup.studyId })
       return context.json({ edition, normalization: source, ...original })
     }
     const result = discover(warm.data.rows, warm.data.index, query.data)

@@ -2,10 +2,18 @@ import { createProductionApplication } from "@reading-studio/server/production-a
 import { expect, it } from "vitest"
 import { z } from "zod"
 import { bookFixtureTurns } from "../../apps/worker/tests/book-map-route-fixture.ts"
+import { directionPart } from "../../packages/generation/src/direction-scene.ts"
 import { importBook, inventory, RulesAdapter } from "./ten28-book.ts"
 import { exerciseNormalV4 } from "./ten29/normal-v4-fixture.ts"
+import { authoredLesson } from "./ten43-lesson.ts"
 
 const origin = "http://127.0.0.1:8787"
+it("skips an excluded cover and intervening resource in both export labels", () => {
+  const included = [1, 3, 4]
+  expect(directionPart(included, 1)).toEqual({ en: "Part 1", ja: "第1部" })
+  expect(directionPart(included, 4)).toEqual({ en: "Part 3", ja: "第3部" })
+  expect(() => directionPart(included, 2)).toThrow()
+})
 const state = z.object({
   binding: z.string(),
   choice: z.string().nullable(),
@@ -27,6 +35,7 @@ it("binds local directions to checked evidence without granting or replaying dis
     const run = await exerciseNormalV4(book, new RulesAdapter())
     if (run.kind !== "processed") throw new TypeError("No analysis")
     const turns = bookFixtureTurns(book)
+    const lesson = authoredLesson(book.storage, run)
     const app = createProductionApplication({
       storage: book.storage,
       privateRoot: book.privateDataRoot,
@@ -51,11 +60,22 @@ it("binds local directions to checked evidence without granting or replaying dis
       return state.parse(await response.json())
     }
     const first = await load({ kind: "open" })
+    const url = `${origin}/api/evidence/${lesson.studyId}/${lesson.id}`
+    const evidence = async () => (await app.request(url)).json()
+    const draft = z.object({ view: z.object({ draft: z.object({ id: z.string() }) }) })
+    const initial = draft.parse(await evidence()).view.draft.id
+    const propose = (binding: string, selected: string = lesson.studyId) =>
+      app.request(url, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json", cookie: `tj_study=${selected}` },
+        body: JSON.stringify({ action: "propose-direction", expectedId: initial, binding }),
+      })
     expect(first.choice).toBeNull()
     const save = (binding: string, choice: string) => load({ kind: "save", binding, choice })
     const before = book.storage.counts()
     const text = "custom-canary: compare / 選択しない"
     const custom = await load({ kind: "custom", binding: first.binding, text })
+    expect((await propose(custom.binding)).status).toBe(409)
     expect(await (await post({ kind: "open" })).json()).toMatchObject({
       custom: text,
       route: [],
@@ -63,6 +83,16 @@ it("binds local directions to checked evidence without granting or replaying dis
       serialized: null,
     })
     const order = await save(custom.binding, "order")
+    expect((await propose(order.binding, "another-study")).status).toBe(409)
+    expect((await propose(custom.binding)).status).toBe(409)
+    const reply = await propose(order.binding)
+    expect(reply.status).toBe(200)
+    const proposal: unknown = await reply.json()
+    expect(JSON.stringify(proposal)).not.toContain(text)
+    expect(proposal).toMatchObject({
+      view: { ready: false, draft: { privacyReviewed: false, directionBinding: order.binding } },
+    })
+    expect((await propose(order.binding)).status).toBe(409)
     const opt = { kind: "review", binding: order.binding, selected: ["order"], affirmative: true }
     expect((await post({ ...opt, query: "private-canary" })).status).toBe(400)
     expect((await post({ ...opt, affirmative: false })).status).toBe(400)

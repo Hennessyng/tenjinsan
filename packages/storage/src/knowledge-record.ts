@@ -53,6 +53,7 @@ export const KnowledgeRecord = z.discriminatedUnion("kind", [
       "prose-context-2/nfkc-ja-bigram/sentence-512/positive-pmi-8",
       "prose-context-3/nfkc-ja-bigram/sentence-512/positive-pmi-8",
       "prose-context-4/nfkc-ja-bigram/sentence-512/adjacent-36-ppmi-8-top16",
+      "prose-context-5/nfkc-ja-bigram/sentence-512/adjacent-36-ppmi-8-top16",
     ]),
     edges: z.array(Edge).max(4096),
   }),

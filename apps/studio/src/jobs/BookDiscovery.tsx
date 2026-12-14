@@ -4,6 +4,7 @@ import type { EvidenceAction } from "../evidence/client.ts"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
 import { captureEditSave } from "../library/useUnsavedEdits.ts"
 import { SourceRequestError, sourceCommand } from "../source-viewer/client.ts"
+import { inspectPassage, useDiscoveryReturn } from "./discovery-return.ts"
 import "./discovery.css"
 
 const Passage = z.object({
@@ -21,6 +22,7 @@ const Edge = z.object({
   evidence: Passage,
 })
 const Response = z.object({
+  index: z.string(),
   revision: z.string(),
   chapters: z.array(z.string()),
   coverage: z.enum(["complete", "partial"]),
@@ -39,6 +41,7 @@ const Response = z.object({
   offset: z.number().optional(),
   edges: z.array(Edge).optional(),
 })
+export type DiscoveryResult = z.infer<typeof Response>
 const verbs = { defines: "定義", supports: "支持", qualifies: "限定", contradicts: "反論" }
 
 type Props = {
@@ -54,10 +57,17 @@ export function BookDiscovery({ setup, propose, busy: saving, draft }: Props) {
   const [result, show] = useState<z.infer<typeof Response> | null>()
   const [busy, wait] = useState(false)
   const [query, edit] = useState("")
+  const [restored, setRestored] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const count = result?.edges?.length ?? result?.total ?? 0
   const [seed, remember] = useState<string>()
   const paging = useRef(false)
+  const restore = useDiscoveryReturn(setup, draft, (snapshot) => {
+    setRestored(true)
+    edit(snapshot.query)
+    remember(snapshot.seed)
+    show(snapshot.result)
+  })
   const run = async (
     body:
       | { kind: "graph" }
@@ -88,8 +98,25 @@ export function BookDiscovery({ setup, propose, busy: saving, draft }: Props) {
     return (
       <>
         <blockquote dir="auto">{row.text}</blockquote>
-        {chapter >= 0 && (
-          <a href={`${base}&passage=${row.id}&lang=${locale}#${encodeURIComponent(row.blockId)}`}>
+        {chapter >= 0 && result && (
+          <a
+            ref={(link) => restore(link, row.id)}
+            data-source-open
+            href={`${base}&passage=${row.id}&lang=${locale}#${encodeURIComponent(row.blockId)}`}
+            onClick={(event) => {
+              if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+                return
+              event.preventDefault()
+              inspectPassage(event.currentTarget, {
+                setup,
+                draft,
+                result,
+                query,
+                seed,
+                passage: row.id,
+              })
+            }}
+          >
             {ja ? "原文を開く" : "Open original"} · {row.resourcePath} · {row.start}–{row.end}
           </a>
         )}
@@ -116,6 +143,7 @@ export function BookDiscovery({ setup, propose, busy: saving, draft }: Props) {
         <label>
           {ja ? "語句を検索" : "Words or phrases"}
           <input
+            key={restored ? "restored" : "initial"}
             type="search"
             maxLength={256}
             value={query}

@@ -7,6 +7,7 @@ import { SetupRevisionId } from "@reading-studio/contracts"
 import type { SourceRepository, Storage } from "@reading-studio/storage"
 import { setupChoices, setupReview } from "@reading-studio/studio/study-setup"
 import type { Context, Hono } from "hono"
+import { localComparison } from "./local-comparison.ts"
 import type { AppEnvironment } from "./middleware/access.ts"
 import { setupReviewUrl } from "./setup-review-url.ts"
 import type { createSetupContext } from "./study-setup-context.ts"
@@ -96,6 +97,7 @@ export function configureSetupReadApi(
     return source
       ? context.json({
           normalization: source.normalization,
+          comparison: localComparison(source.normalization),
           choices: await choices(context.get("ownerId"), context),
           deployment: local(context) ? "local" : "hosted",
         })
@@ -152,6 +154,7 @@ export function configureSetupReadApi(
     return context.json({
       setup,
       recovery,
+      comparison: localComparison(source.normalization),
       reviewUrl: setupReviewUrl(setup),
       normalization: source.normalization,
       attachment: { status: "unavailable", reason: "exact-format-support-unverified" },

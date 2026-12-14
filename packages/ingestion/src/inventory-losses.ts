@@ -16,8 +16,9 @@ export function inventoryLosses(source: ExtractedDocument, format: DocumentForma
     extracted.delete(path)
     if (entry.index < previous) losses.push({ path, role, reason: "reordered-content" })
     previous = entry.index
-    const joined = entry.chapter.blocks.map((block) => block.text).join("")
-    const actual = format === "epub" || format === "docx" ? joined.replace(/\s+/gu, "") : joined
+    const xml = format === "epub" || format === "docx"
+    const joined = entry.chapter.blocks.map((block) => block.text).join(xml ? " " : "")
+    const actual = xml ? joined.replace(/\s+/gu, " ").trim() : joined
     if (text !== actual || role !== entry.chapter.role)
       losses.push({
         path,

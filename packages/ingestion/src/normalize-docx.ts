@@ -22,13 +22,14 @@ function originalProse(root: XmlNode) {
       ["object", "drawing", "pict", "txbxContent", "del"].includes(node.name)
     )
       return
+    if (["p", "tab", "br", "cr"].includes(node.name)) pieces.push(" ")
     for (const child of node.children) {
       if (typeof child !== "string") collect(child)
       else if (node.name === "t") pieces.push(child)
     }
   }
   collect(root)
-  return pieces.join("").replace(/\s+/gu, "")
+  return pieces.join("").replace(/\s+/gu, " ").trim()
 }
 
 function partText(root: XmlNode, part: string, image: (id?: string) => void) {

@@ -11,11 +11,13 @@ import {
   SemanticCategory,
 } from "@reading-studio/contracts"
 import { ContractBoundaryError, type Storage } from "@reading-studio/storage"
+import { directionScene } from "./direction-scene.ts"
 import { correctProjection } from "./review-correction.ts"
 import { mechanicalReview } from "./review-mechanical.ts"
 import { reviewPrivacy } from "./review-privacy.ts"
 import { buildReviewProjection } from "./review-projection.ts"
 
+export { directionScene } from "./direction-scene.ts"
 export { reviewPrivacy } from "./review-privacy.ts"
 export { buildReviewProjection, lessonSources } from "./review-projection.ts"
 
@@ -42,6 +44,8 @@ function viewReview(storage: Storage, draft: EvidenceDraft): EvidenceView {
   const privacy = reviewPrivacy(draft)
   const ready =
     !draft.keepPrivate &&
+    (!draft.directionBinding ||
+      directionScene(storage, lesson, draft)?.binding === draft.directionBinding) &&
     mechanical.length === 0 &&
     privacy.status === "passed" &&
     draft.semantic.every((decision) => decision.status !== "unresolved")
@@ -87,6 +91,43 @@ export function openEvidenceReview(storage: Storage, input: unknown): EvidenceVi
   return viewReview(storage, draft)
 }
 
+export function proposeDirection(
+  storage: Storage,
+  lessonId: unknown,
+  action: { readonly expectedId: string; readonly binding: string },
+) {
+  const lesson = currentLesson(storage, lessonId)
+  const { draft } = openEvidenceReview(storage, lessonId)
+  const next = directionScene(storage, lesson, draft)
+  if (
+    !next ||
+    next.binding !== action.binding ||
+    draft.directionBinding === next.binding ||
+    draft.id !== action.expectedId ||
+    draft.keepPrivate
+  )
+    throw new ContractBoundaryError("stale reading direction")
+  return correct(storage, { ...draft, directionBinding: next.binding }, next.projection)
+}
+
+function correct(storage: Storage, draft: EvidenceDraft, projection: EvidenceDraft["projection"]) {
+  const entries = projectedStrings(projection)
+  const next = EvidenceDraft.parse({
+    ...draft,
+    id: randomUUID(),
+    projection,
+    projectionHash: projectionHash(projection),
+    semantic: SemanticCategory.options.map((category) => ({ category, status: "unresolved" })),
+    privacyReviewed: false,
+    manualFlags: draft.manualFlags.filter((flag) =>
+      entries.some(
+        (entry) => entry.path === flag.path && contentDigest(entry.text) === flag.textHash,
+      ),
+    ),
+  })
+  return viewReview(storage, storage.reviews.append(next, draft.id))
+}
+
 export function changeEvidenceReview(
   storage: Storage,
   input: unknown,
@@ -114,19 +155,7 @@ export function changeEvidenceReview(
     case "correct": {
       const hash = projectionHash(action.projection)
       if (hash === draft.projectionHash) return before
-      next = EvidenceDraft.parse({
-        ...draft,
-        projection: action.projection,
-        projectionHash: hash,
-        semantic: SemanticCategory.options.map((category) => ({ category, status: "unresolved" })),
-        privacyReviewed: false,
-        manualFlags: draft.manualFlags.filter((flag) =>
-          projectedStrings(action.projection).some(
-            (entry) => entry.path === flag.path && contentDigest(entry.text) === flag.textHash,
-          ),
-        ),
-      })
-      break
+      return correct(storage, draft, action.projection)
     }
     case "semantic":
       next = EvidenceDraft.parse({

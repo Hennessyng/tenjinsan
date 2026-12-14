@@ -22,6 +22,7 @@ import {
   type SetupReview,
   SetupReviewResponse,
 } from "./client.ts"
+import { LocalComparison } from "./LocalComparison.tsx"
 import { PreparationRefusal } from "./PreparationRefusal.tsx"
 import { Recovery, RecoveryPanel } from "./RecoveryPanel.tsx"
 import { SetupChoices as ChoicesView } from "./SetupChoices.tsx"
@@ -218,6 +219,9 @@ export function SetupRoutes(): ReactElement {
           />
         )}
         {refusal && <PreparationRefusal failure={refusal} />}
+        {(page.kind === "choices" || page.kind === "review") && page.value.comparison && (
+          <LocalComparison value={page.value.comparison} />
+        )}
         {message && (
           <p role="alert" ref={alert} tabIndex={-1}>
             {message}

@@ -1,6 +1,7 @@
 import {
   assertNever,
   type ExportUi,
+  evidenceCaptionIndex,
   requiredTeachingStates,
   type SceneSpec,
 } from "@reading-studio/contracts"
@@ -76,7 +77,7 @@ export function evidenceReturns(scenes: readonly SceneSpec[], noteId: string) {
   return scenes.map((scene) =>
     scene.links?.map((link, i) =>
       link.sourceId === noteId
-        ? html`<a id="note-${scene.id}-${i}" href="#edge-${scene.id}-${i}" class="pair-label">${pairedLabel(scene.title)}</a>`
+        ? html`<a id="note-${scene.id}-${i}" href="#edge-${scene.id}-${evidenceCaptionIndex(scene, i)}" class="pair-label">${pairedLabel(scene.title)}</a>`
         : html``,
     ),
   )
@@ -122,7 +123,9 @@ export function sceneFigure(scene: SceneSpec, staticOnly = false, ui: ExportUi =
       <div class="scene-actions">${states.map((state, index) => html`<button type="button" data-select-state="${state.id}" aria-pressed="false">${index + 1}. <span class="pair-label">${pairedLabel(state.label)}</span></button>`)}</div>
     </fieldset>`
     }
-  </figure>${scene.links?.map((link, i) => {
+  </figure>${scene.links?.map((link, i, links) => {
+    if (evidenceCaptionIndex(scene, i) !== i) return html``
+    const citations = links.flatMap((_, j) => (evidenceCaptionIndex(scene, j) === i ? [j] : []))
     const from = states.find((state) => state.id.endsWith(`:${link.from}`))
     const to = states.find((state) => state.id.endsWith(`:${link.to}`))
     if (!from || !to) throw new TypeError("Missing visual state")
@@ -131,6 +134,6 @@ export function sceneFigure(scene: SceneSpec, staticOnly = false, ui: ExportUi =
       <strong class="pair-label">${pairedLabel(labels[link.type])}</strong>
       <a href="#state-${to.id}" class="pair-label">${pairedLabel(to.label)}</a>
       ${pairedText(link.qualification)}
-      <a href="#note-${scene.id}-${i}">${fixedUi("reader.sectionSources", ui)}</a></aside>`
+      ${citations.map((j, n) => html`<a href="#note-${scene.id}-${j}">${fixedUi("reader.sectionSources", ui)}${citations.length > 1 ? ` ${n + 1}` : ""}</a> `)}</aside>`
   })}`
 }

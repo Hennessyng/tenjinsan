@@ -15,6 +15,7 @@ import { z } from "zod"
 import type { StorageContext } from "./database.ts"
 import { ContractBoundaryError } from "./errors.ts"
 import type { OutlineRepository } from "./outlines.ts"
+import { currentDirection } from "./reader-directions.ts"
 import { recoveryPending } from "./recovery-lineage.ts"
 import { ReviewRepository } from "./reviews.ts"
 import type { PublicationRepository } from "./workflow-publication.ts"
@@ -62,6 +63,8 @@ export class PublicationOutputs {
       reviews.latestLessonId(evidence.draft.studyId) === publication.lessonRevisionId &&
       publication.approval.rendererVersion === PUBLICATION_RENDERER &&
       lineage !== null &&
+      (!current.directionBinding ||
+        currentDirection(this.context, lineage.setupRevisionId, current.directionBinding)) &&
       !recoveryPending(this.context, lineage.setupRevisionId) &&
       this.outlines.approved(lineage.outlineRevisionId) !== null
     )

@@ -88,6 +88,9 @@ it("compares actual keyword, vector and hybrid top fives on the same two keyed q
 it("does not turn reported wording, negation or similarity into author claims", async () => {
   const book = await library([
     "The critic says heat supports rest. No evidence supports rest. Heat does not cause sleep. Heat supports rest.",
+    "Ada argues heat supports rest. A supports B and contradicts C. A supports B supports C. 'Heat supports rest.'",
+    "Heat possibly supports rest. He supports them. Rain supports rain. Rain supports snow?",
+    "田中によれば雨とは水。雨とは水とは液体。雨とは水かもしれない。",
   ])
   try {
     const post = client(book.storage)
@@ -96,6 +99,16 @@ it("does not turn reported wording, negation or similarity into author claims", 
       attribution: "unverified",
       edges: [{ from: "Heat", type: "supports", to: "rest", layer: "source-pattern" }],
     })
+    expect(book.storage.knowledge.read("owner-1", book.setup.id)).toMatchObject([
+      {
+        kind: "graph",
+        accepted: false,
+        dispatch: false,
+        edges: [{ type: "supports", evidence: { text: "Heat supports rest." } }],
+      },
+    ])
+    const reported = page.parse(await (await post({ kind: "search", query: "Ada" })).json())
+    expect(reported.hits[0]?.text).toBe("Ada argues heat supports rest.")
     expect(page.parse(await (await post({ kind: "search", query: "潮汐" })).json()).total).toBe(0)
   } finally {
     await book.close()

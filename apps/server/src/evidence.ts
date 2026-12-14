@@ -7,8 +7,10 @@ import {
 } from "@reading-studio/contracts"
 import {
   changeEvidenceReview,
+  directionScene,
   lessonSources,
   openEvidenceReview,
+  proposeDirection,
 } from "@reading-studio/generation/review"
 import { ContractBoundaryError, type Storage } from "@reading-studio/storage"
 import {
@@ -20,6 +22,7 @@ import {
   spatialRuntime,
 } from "@reading-studio/studio/evidence"
 import type { Context, Hono } from "hono"
+import { getCookie } from "hono/cookie"
 import { z } from "zod"
 import { graphProposal, Proposal } from "./graph-proposal.ts"
 import type { AppEnvironment } from "./middleware/access.ts"
@@ -94,7 +97,16 @@ export function configureEvidence(app: Hono<AppEnvironment>, storage: Storage) {
     })
     try {
       const view = openEvidenceReview(storage, lesson.id)
+      const selected = getCookie(context, "tj_study") === lesson.studyId
+      const suggestion = (current: typeof view) => {
+        if (!selected || current.draft.keepPrivate || current.mechanical.length) return null
+        const scene = directionScene(storage, lesson, current.draft)
+        if (!scene) return null
+        const { title, binding, excerpts } = scene
+        return { title, binding, excerpts }
+      }
       const state = (current: typeof view) => ({
+        direction: suggestion(current),
         setupId: lesson.setupRevisionId,
         view: current,
         references,
@@ -133,12 +145,28 @@ export function configureEvidence(app: Hono<AppEnvironment>, storage: Storage) {
         : await context.req.parseBody({ all: true })
       const proposal = json ? Proposal.safeParse(raw) : null
       const action = EvidenceAction.safeParse(raw)
-      if (!proposal?.success && (!action.success || action.data.action === "correct"))
+      const direction = json
+        ? z
+            .strictObject({
+              action: z.literal("propose-direction"),
+              expectedId: z.string(),
+              binding: z.string(),
+            })
+            .safeParse(raw)
+        : null
+      if (
+        !direction?.success &&
+        !proposal?.success &&
+        (!action.success || action.data.action === "correct")
+      )
         return json
           ? context.json({ error: "Invalid review action" }, 422)
           : context.html(evidencePage(view, true, { references, locale }), 422)
       try {
-        if (proposal?.success) {
+        if (direction?.success) {
+          if (!selected || view.mechanical.length) throw new ContractBoundaryError("invalid study")
+          proposeDirection(storage, lesson.id, direction.data)
+        } else if (proposal?.success) {
           const projection = graphProposal(
             storage,
             { owner: context.get("ownerId"), lesson, draft: view.draft },

@@ -132,6 +132,20 @@ export function requiredTeachingStates(scene: SceneContent): readonly TeachingSt
   }
   return Object.freeze([...content, ...practiceTeachingStates(scene.practice, scene.id)])
 }
+export function evidenceCaptionIndex(scene: SceneSpec, index: number) {
+  const link = scene.links?.[index]
+  if (scene.kind !== "comparison" || !link) return index
+  return (
+    scene.links?.findIndex(
+      (other) =>
+        other.from === link.from &&
+        other.to === link.to &&
+        other.qualification.en === link.qualification.en &&
+        other.qualification.ja === link.qualification.ja,
+    ) ?? index
+  )
+}
+
 export const SceneSpec = SceneContent.superRefine((scene, ctx) => {
   if (scene.links) {
     const ids = requiredTeachingStates({ ...scene, practice: [] }).map((s) => s.id.split(":")[2])
