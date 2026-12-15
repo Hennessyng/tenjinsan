@@ -6,6 +6,7 @@ import {
   selectedEvidence,
 } from "@reading-studio/providers"
 import type { Storage } from "@reading-studio/storage"
+import { evidenceTable } from "./dense-evidence.ts"
 
 type RepairRule = NonNullable<
   NonNullable<StructuredRequest["schemaRepair"]>["issues"][number]["rule"]
@@ -50,6 +51,10 @@ export function outlineStage(
     retained: { qualifications: analysis.qualifications, excludedAreas: brief.exclusions },
     approvedQuestions,
   }
+  const table =
+    analysis.cacheInput.processing?.grouping && selected.citations.length > 32
+      ? evidenceTable(selected)
+      : `${JSON.stringify(selected.citations)} Passages: ${JSON.stringify(selected.passages)}`
   return {
     sourceWindow,
     schema: OutlineContent.superRefine((draft, context) => {
@@ -87,6 +92,6 @@ export function outlineStage(
         }
       }
     }),
-    instruction: `${JSON.stringify({ outlineContract })}\nWrite a bilingual teaching outline from this approved reader brief and retrieved book evidence. Return only the outline schema, not the input contract. Copy outlineContract.retained exactly, including qualification IDs, text, citations and order. questionIndex indexes only outlineContract.approvedQuestions, never interview answers; multiple sections may share an approved index. Copy exact citations from the citation table. No unsupported visual claims. ${request ? `Revision: ${JSON.stringify({ previous: request.content, feedback: request.feedback })}. ` : ""}Citations: ${JSON.stringify(selected.citations)} Passages: ${JSON.stringify(selected.passages)} Brief: ${JSON.stringify(brief)} Evidence: ${JSON.stringify(evidence)}`,
+    instruction: `${JSON.stringify({ outlineContract })}\nWrite a bilingual teaching outline from this approved reader brief and retrieved book evidence. Return only the outline schema, not the input contract. Copy outlineContract.retained exactly, including qualification IDs, text, citations and order. questionIndex indexes only outlineContract.approvedQuestions, never interview answers; multiple sections may share an approved index. Copy exact citations from the citation table. No unsupported visual claims. ${request ? `Revision: ${JSON.stringify({ previous: request.content, feedback: request.feedback })}. ` : ""}Citations: ${table} Brief: ${JSON.stringify(brief)} Evidence: ${JSON.stringify(evidence)}`,
   }
 }

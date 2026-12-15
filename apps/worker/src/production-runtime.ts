@@ -11,7 +11,11 @@ import {
 } from "@reading-studio/storage"
 import { z } from "zod"
 import { runAnalysisEvaluation } from "./analysis-evaluation-runtime.ts"
-import { advanceProductionStage, recoverQuestionHandoffs } from "./production-handoffs.ts"
+import {
+  advanceProductionStage,
+  recoverGroupedChecks,
+  recoverQuestionHandoffs,
+} from "./production-handoffs.ts"
 import { resolveProductionStage } from "./production-stage.ts"
 import { WorkerRuntime } from "./runtime.ts"
 
@@ -132,6 +136,8 @@ export async function runProductionWorker(
               localSubscriptions,
               ...(capacity ? { capacity } : {}),
             })
+          if (result.kind === "idle" && capacity?.grouping && !signal.aborted)
+            recoverGroupedChecks(storage, { localSubscriptions, capacity })
           const output = storage.publicationOutputs.nextQueued(liveStudyTarget?.studyId)
           if (output && !signal.aborted)
             await renderPublicationOutput(
@@ -139,8 +145,11 @@ export async function runProductionWorker(
               output,
               config.STUDIO_MATRIX_RENDER_FAILURE &&
                 existsSync(join(dirname(config.DATABASE_PATH), "matrix-render-failure"))
-                ? { chromiumExecutablePath: "/nonexistent/studio-matrix-chromium" }
-                : {},
+                ? {
+                    admission: postJobAdmission,
+                    chromiumExecutablePath: "/nonexistent/studio-matrix-chromium",
+                  }
+                : { admission: postJobAdmission },
             )
         } finally {
           storage.maintenance.leave(postJobAdmission)

@@ -130,8 +130,13 @@ export function prepareBatchedChecks(
       throw new ProviderError("analysis-incomplete")
     return [{ targetId: target.id, output: result.data }]
   })
-  return {
-    state: BatchedVerificationState.parse({ ...empty, manifest, manifestHash: hash, receipts }),
-    refused: null,
+  const state = BatchedVerificationState.parse({ ...empty, manifest, manifestHash: hash, receipts })
+  if (context.setup.analysis.processing?.grouping && batchHasBlockingReceipt(state)) {
+    for (const [index, target] of manifest.targets.entries()) {
+      const job = context.job(`batch-${target.id}`, index)
+      if (job?.state === "queued")
+        context.authority.storage.execution.requestCancellation({ jobId: job.id })
+    }
   }
+  return { state, refused: null }
 }

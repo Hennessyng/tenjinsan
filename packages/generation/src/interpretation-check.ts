@@ -6,6 +6,7 @@ import {
   Job,
   type Job as JobRecord,
   RunBudget,
+  type SourceSpan,
   synthesisFindings,
 } from "@reading-studio/contracts"
 import {
@@ -125,6 +126,21 @@ export function interpretationVerified(storage: Storage, source: JobRecord): boo
   return verified
 }
 
+function lessonEvidence(text: string, spans: readonly SourceSpan[]) {
+  const key = (span: object) =>
+    JSON.stringify(Object.entries(span).sort(([a], [b]) => a.localeCompare(b)))
+  const positions = new Map(spans.map((span, index) => [key(span), index]))
+  const draft: unknown = JSON.parse(text)
+  return JSON.stringify(draft, (name, value: unknown) => {
+    if (name !== "sources" || !Array.isArray(value)) return value
+    return value.map((span: unknown) => {
+      if (!span || typeof span !== "object") return span
+      const index = positions.get(key(span))
+      return index === undefined ? span : { citationIndex: index }
+    })
+  })
+}
+
 export function interpretationCheckStage(
   authority: ProviderAuthority,
   check: JobRecord,
@@ -161,23 +177,55 @@ export function interpretationCheckStage(
       id: `evidence-${contentDigest(JSON.stringify([binding, span]))}`,
       span,
     }))
+    const lesson = source.stage === "lesson" && context.setup.analysis.processing?.grouping
+    const dense = context.setup.analysis.processing?.grouping && citations.length > 32
+    const ranges = originalContext(context, input.findings)
+    const table = dense
+      ? citations.map(({ id, span }) => {
+          const block = ranges.findIndex(
+            (r) =>
+              r.resourcePath === span.resourcePath &&
+              r.blockId === span.blockId &&
+              r.start <= span.start &&
+              r.end >= span.end,
+          )
+          if (block < 0) throw new ProviderError("unauthorized")
+          return {
+            ...(source.stage === "questions" && { id }),
+            block,
+            start: span.start,
+            end: span.end,
+          }
+        })
+      : citations
+    const interpretation =
+      lesson || dense
+        ? {
+            id: input.interpretation.id,
+            text: lessonEvidence(input.interpretation.text, input.interpretation.sources),
+          }
+        : input.interpretation
     return {
       processingStep: "original-verification",
       schema: VerificationOutput.superRefine((output, ctx) => {
         if (output.decisions.length !== 1 || output.decisions[0]?.id !== input.interpretation.id)
           ctx.addIssue({ code: "custom", message: "missing exact draft verdict" })
       }),
-      sourceRanges: originalContext(context, input.findings),
+      sourceRanges: ranges,
       derivedData: [
         {
           kind: "original-verification",
-          interpretations: [input.interpretation],
-          citations,
+          interpretations: [interpretation],
+          citations: table,
+          ...(dense && {
+            legend:
+              "block is the zero-based position among the following source blocks. start/end are absolute UTF-16 offsets. citationIndex indexes citations.",
+          }),
           qualifications: input.analysis.qualifications,
           artifactKind: source.stage,
         },
       ],
-      instruction: `${wholeBookInstructions.verify} Review the entire proposed artifact, including each claim, rationale, question premise, caveat and both English/Japanese versions. A single unsupported statement or lost qualification prevents a supported verdict. Questions expressing reader interests are not assertions of book facts. Illustrative models must remain labeled as such. Evidence references are resolved by the supplied citation table, never by path access.`,
+      instruction: `${wholeBookInstructions.verify} Review the entire proposed artifact, including each claim, rationale, question premise, caveat and both English/Japanese versions. A single unsupported statement or lost qualification prevents a supported verdict. Questions expressing reader interests are not assertions of book facts. Illustrative models must remain labeled as such. Evidence references are resolved by the supplied citation table, never by path access.${lesson ? " Each citationIndex is the zero-based position in citations; check each use against that entry's span." : ""}`,
       capacity: context.capacity,
     }
   }

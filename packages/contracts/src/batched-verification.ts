@@ -21,6 +21,7 @@ const ReserveBody = z.strictObject({
   attemptsPerJob: z.literal(2),
   reservedLaterAttempts: z.literal(12),
   outputFitGuaranteed: z.literal(false),
+  parentJobs: Positive.optional(),
 })
 export const AnalysisEvaluationReserveBody = ReserveBody.extend({
   reservedLaterAttempts: z.literal(0),
@@ -38,7 +39,10 @@ const signed = <T extends typeof ReserveBody | typeof AnalysisEvaluationReserveB
         contentDigest(JSON.stringify(body)) !== id ||
         new Set(value.windowHashes).size !== windows ||
         value.maxVerificationJobs !== windows + (windows + 1) * value.maxFindingBatches ||
-        value.maxAnalysisJobs !== windows + 1 + value.maxVerificationJobs ||
+        (value.parentJobs !== undefined &&
+          ("purpose" in value || windows < 3 || value.parentJobs !== Math.ceil(windows / 2))) ||
+        value.maxAnalysisJobs !==
+          windows + 1 + value.maxVerificationJobs + (value.parentJobs ?? 0) ||
         value.plannedAttempts !== value.maxAnalysisJobs * 2 + value.reservedLaterAttempts ||
         value.plannedAttempts > value.cap - value.used
       )

@@ -17,6 +17,7 @@ import {
   transitionAttempt,
   transitionJob,
 } from "./execution-state.ts"
+import { groupedClaimFilter } from "./grouped-claim.ts"
 import { cancelJob } from "./job-cancellation.ts"
 import { maintenanceActive } from "./maintenance.ts"
 import { parseInput } from "./records.ts"
@@ -43,13 +44,19 @@ export class JobOperations {
             ),
           ),
         )
-        .get()
-    if (eligible() === undefined) return null
+    if (eligible().get() === undefined) return null
     return this.state.immediate("job claim", parsed.token, () => {
       if (maintenanceActive(this.state.context.sqlite)) return null
+      const allowed = groupedClaimFilter(this.state.context)
       while (true) {
         if (guard.target && guard.used() >= guard.limit(guard.target.setupRevisionId)) return null
-        const row = eligible()
+        const first = eligible().get()
+        if (!first) return null
+        const row = allowed(this.state.loadJob(first.id).record)
+          ? first
+          : eligible()
+              .all()
+              .find(({ id }) => allowed(this.state.loadJob(id).record))
         if (row === undefined) return null
         const loaded = this.state.loadJob(row.id)
         const latestAttemptRow = this.state.context.db

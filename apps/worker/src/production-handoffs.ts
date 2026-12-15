@@ -1,6 +1,7 @@
 import {
   APP_SUMMARY_POLICY,
   analysisCacheKey,
+  contentDigest,
   type Job,
   type TransmissionGrant,
 } from "@reading-studio/contracts"
@@ -40,6 +41,34 @@ export function recoverQuestionHandoffs(
       ...(capacity ? { capacity } : {}),
     })
     resumeGenerationChecks(storage, setup.id)
+  }
+}
+
+export function recoverGroupedChecks(
+  storage: Storage,
+  access: Pick<ProviderAuthority, "localSubscriptions" | "capacity">,
+): void {
+  if (!access.capacity?.grouping) return
+  for (const grant of storage.sources.listActiveGrants()) {
+    if (!storage.liveStudyGuard.includes(grant.setupRevisionId)) continue
+    const setup = storage.sources.getSetup(grant.setupRevisionId)
+    if (
+      !setup ||
+      setup.analysis.purpose ||
+      setup.analysis.processing?.grouping !== access.capacity.grouping ||
+      storage.sources.getLatestSetup(setup.studyId)?.id !== setup.id
+    )
+      continue
+    const key = analysisCacheKey(setup.analysis)
+    const state = storage.workflow.findBatchedAnalysis(key, setup.id, grant.id)?.wholeBook?.batched
+    if (!state?.manifest) continue
+    const done = new Set(state.receipts.map((r) => r.targetId))
+    const index = state.manifest.targets.findIndex((t) => !done.has(t.id))
+    const target = state.manifest.targets[index]
+    if (!target) continue
+    const id = `wb-${contentDigest(JSON.stringify([setup.id, grant.id, key, `batch-${target.id}`, index]))}`
+    if (storage.execution.getJob(id)?.state === "completed")
+      advanceQuestionHandoff(storage, grant, access)
   }
 }
 

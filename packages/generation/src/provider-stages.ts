@@ -12,6 +12,7 @@ import {
   selectedEvidence,
 } from "@reading-studio/providers"
 import type { Storage } from "@reading-studio/storage"
+import { evidenceTable } from "./dense-evidence.ts"
 import { interpretationVerified } from "./interpretation-check.ts"
 import { lessonJobId, loadSectionDraft } from "./lesson-checkpoints.ts"
 import { LessonFixtureDraft, LessonGenerationError } from "./lesson-contracts.ts"
@@ -110,6 +111,7 @@ export function generationStage(storage: Storage, job: JobRecord): StructuredSta
     ...current.draft.content.qualifications.flatMap((finding) => finding.sources),
   ]
   const selected = selectedEvidence(storage, selectedSpans)
+  const dense = setup.analysis.processing?.grouping && selected.citations.length > 32
   const compactOutline = {
     ...current.draft.content,
     sections: [
@@ -140,7 +142,7 @@ export function generationStage(storage: Storage, job: JobRecord): StructuredSta
         else throw error
       }
     }),
-    instruction: `Write a paired English/Japanese lesson for this one section of the exact approved outline, outlineRevisionId=${current.draft.id}. Use scene IDs unique across sections, prefixed with this section ID. Copy exact citations from the citation table into the output schema. Attribute verbatim source excerpts, retain caveats and qualifications, and label all illustrative assumptions. Citations: ${JSON.stringify(selected.citations)} Passages: ${JSON.stringify(selected.passages)} Outline: ${JSON.stringify(compactOutline)} Evidence: ${JSON.stringify(selected.citations)}`,
+    instruction: `Write a paired English/Japanese lesson for this one section of the exact approved outline, outlineRevisionId=${current.draft.id}. Use scene IDs unique across sections, prefixed with this section ID. Copy exact citations from the citation table into the output schema. Attribute verbatim source excerpts, retain caveats and qualifications, and label all illustrative assumptions. Citations: ${dense ? evidenceTable(selected) : `${JSON.stringify(selected.citations)} Passages: ${JSON.stringify(selected.passages)}`} Outline: ${JSON.stringify(compactOutline)}${dense ? "" : ` Evidence: ${JSON.stringify(selected.citations)}`}`,
   }
 }
 

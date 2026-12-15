@@ -61,11 +61,22 @@ export class WholeBookPipeline {
       return cached
     const existing = context.scope.windows.some((_, index) => context.job("map", index))
     if (!existing) context.requireFeasible()
-    for (const index of context.scope.windows.keys()) context.enqueue("map", index)
     const maps = completedMaps(context)
+    for (const index of context.scope.windows.keys()) {
+      context.enqueue("map", index)
+      if (context.setup.analysis.processing?.grouping) {
+        if (maps[index]?.partId !== context.id("map", index) || !maps[index]?.complete) break
+      }
+    }
     const mapsComplete =
       maps.length === context.scope.windows.length && maps.every((map) => map.complete)
-    if (mapsComplete) context.enqueue("synthesis")
+    if (mapsComplete) {
+      const count = context.setup.batchedVerificationReserve?.parentJobs ?? 0
+      let index = 0
+      while (index < count && context.job("parent", index)?.state === "completed") index++
+      if (index < count) context.enqueue("parent", index)
+      else context.enqueue("synthesis")
+    }
     const synthesis = completedSynthesis(context)
     const coveragePolicy =
       context.setup.analysis.processing?.synthesisVersion === COVERAGE_VERIFICATION_VERSION
@@ -227,8 +238,11 @@ export class WholeBookPipeline {
       )?.wholeBook?.batched
       if (state?.manifest)
         for (const [index, target] of state.manifest.targets.entries())
-          if (job.id === context.id(`batch-${target.id}`, index))
+          if (job.id === context.id(`batch-${target.id}`, index)) {
+            if (context.setup.analysis.processing?.grouping && batchHasBlockingReceipt(state))
+              throw new ProviderError("analysis-incomplete")
             return batchedRuntimeStage(context, state.manifest, index)
+          }
     }
     return wholeBookStage(context, job.id)
   }
