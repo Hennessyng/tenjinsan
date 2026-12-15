@@ -15,6 +15,13 @@ import { z } from "zod"
 import type { StorageContext } from "./database.ts"
 import { ContractBoundaryError } from "./errors.ts"
 import type { OutlineRepository } from "./outlines.ts"
+import {
+  expireRender,
+  ownsRender,
+  recoverRenders,
+  renderOwner,
+  unowned,
+} from "./publication-recovery.ts"
 import { currentDirection } from "./reader-directions.ts"
 import { recoveryPending } from "./recovery-lineage.ts"
 import { ReviewRepository } from "./reviews.ts"
@@ -136,6 +143,7 @@ export class PublicationOutputs {
       studyId !== this.context.liveStudyGuard.target.studyId
     )
       throw new ContractBoundaryError("live study output target")
+    recoverRenders(this.context.sqlite, studyId)
     const rows = this.context.sqlite
       .prepare(`SELECT o.record_json FROM publication_outputs o JOIN publication_snapshots s ON s.publication_id=o.publication_id
         WHERE o.state = 'queued' AND (? IS NULL OR s.study_id=?) ORDER BY o.rowid`)
@@ -157,7 +165,7 @@ export class PublicationOutputs {
       : null
   }
 
-  claim(input: unknown): PublicationOutput {
+  claim(input: unknown, admission?: string): PublicationOutput {
     return this.context.sqlite
       .transaction(() => {
         const output = this.output(input)
@@ -173,6 +181,7 @@ export class PublicationOutputs {
         const running = PublicationOutput.parse({
           ...output,
           state: "running",
+          owner: renderOwner(this.context.sqlite, admission),
           expiresAt: new Date(Date.now() + 120_000).toISOString(),
         })
         this.write(running, null)
@@ -189,6 +198,7 @@ export class PublicationOutputs {
         const snapshot = this.get(artifact.publicationRevisionId)
         if (
           output?.state !== "running" ||
+          !ownsRender(this.context.sqlite, output) ||
           !snapshot ||
           !this.current(snapshot) ||
           output.publicationId !== artifact.publicationRevisionId ||
@@ -199,7 +209,8 @@ export class PublicationOutputs {
         )
           throw new ContractBoundaryError("current publication required before release")
         ApprovedArtifact.parse({ publication: snapshot.publication, artifact })
-        this.write(PublicationOutput.parse({ ...output, state: "released", artifact }), bytes)
+        const released = { ...unowned(output), state: "released", artifact }
+        this.write(PublicationOutput.parse(released), bytes)
         return artifact
       })
       .immediate()
@@ -210,8 +221,11 @@ export class PublicationOutputs {
       .transaction(() => {
         const output = this.output(input)
         if (!output) throw new ContractBoundaryError("output required")
-        if (output.state === "queued" || output.state === "running")
-          this.write(PublicationOutput.parse({ ...output, state: "failed", error: code }), null)
+        if (output.state === "running" && !ownsRender(this.context.sqlite, output)) return
+        if (output.state === "queued" || output.state === "running") {
+          const record = output.state === "running" ? unowned(output) : output
+          this.write(PublicationOutput.parse({ ...record, state: "failed", error: code }), null)
+        }
       })
       .immediate()
   }
@@ -238,22 +252,6 @@ export class PublicationOutputs {
   }
 
   private expire(output: PublicationOutput): PublicationOutput {
-    if (
-      output.state !== "running" ||
-      !output.expiresAt ||
-      Date.parse(output.expiresAt) > Date.now()
-    )
-      return output
-    const failed = PublicationOutput.parse({
-      ...output,
-      state: "failed",
-      error: "interrupted-or-timeout",
-    })
-    this.context.sqlite
-      .prepare(
-        "UPDATE publication_outputs SET state = 'failed', record_json = ? WHERE id = ? AND state = 'running'",
-      )
-      .run(JSON.stringify(failed), output.id)
-    return failed
+    return expireRender(this.context.sqlite, output)
   }
 }

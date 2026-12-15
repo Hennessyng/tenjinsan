@@ -15,6 +15,7 @@ import { importBook, inventory, RulesAdapter } from "../acceptance/ten28-book.ts
 import { exerciseNormalV4 } from "../acceptance/ten29/normal-v4-fixture.ts"
 import { authoredLesson } from "../acceptance/ten43-lesson.ts"
 import { downloadPair } from "./ten43-downloads.ts"
+import { runExportWorker } from "./ten43-worker.ts"
 
 const origin = "http://127.0.0.1:8787"
 async function handoff(release: boolean) {
@@ -229,6 +230,11 @@ async function handoff(release: boolean) {
     const repeat = { kind: "save", binding: cleared.binding, choice: "compare" }
     const again = state.parse(await (await post(directions, repeat)).json())
     expect(again.binding).not.toBe(binding)
+    const ids = snapshots.map((s) => s.publication.id)
+    const history = () => ids.flatMap((id) => storage.publicationOutputs.outputs(id))
+    const before = history()
+    await runExportWorker(book)
+    expect(history()).toEqual(before)
     await refuseRender(latest.publication.id)
     const stale = { action: "publish", expectedId: latest.evidence.draft.id }
     expect((await post(publication, stale)).status).toBe(409)

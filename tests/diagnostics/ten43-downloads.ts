@@ -4,9 +4,11 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 import type { Browser, Page } from "@playwright/test"
-import { renderPublicationOutput } from "@reading-studio/server/publication-service"
+import Database from "better-sqlite3"
 import { expect } from "vitest"
+import { expireRender } from "../../packages/storage/src/publication-recovery.ts"
 import { type importBook, inventory } from "../acceptance/ten28-book.ts"
+import { runExportWorker } from "./ten43-worker.ts"
 
 type Download = {
   readonly page: Page
@@ -27,10 +29,43 @@ export async function downloadPair({ page, browser, book, root, order, id }: Dow
     page.getByRole("button", { name: "Generate approved files" }).click(),
   ])
   expect(generation.status()).toBe(200)
-  for (const job of storage.publicationOutputs.outputs(id)) {
-    expect(job.state).toBe("queued")
-    await renderPublicationOutput(storage, job)
+  const outputs = () => storage.publicationOutputs.outputs(id)
+  const queued = outputs()
+  expect(queued.map((row) => row.state)).toEqual(["queued", "queued"])
+  await runExportWorker(book, () => outputs()[0]?.state === "released")
+  const [first, second] = outputs()
+  expect(first).toMatchObject({ id: queued[0]?.id, format: "html", state: "released" })
+  expect(second?.state).toBe("queued")
+  expect(second).toEqual(queued[1])
+  let stale: ReturnType<typeof outputs>[number] | undefined
+  if (order && second) {
+    await runExportWorker(book, () => outputs()[1]?.state === "running", true)
+    const interrupted = outputs()[1]
+    stale = interrupted
+    expect(interrupted?.state).toBe("running")
+    storage.publicationOutputs.fail(second.id, "foreign-renderer")
+    expect(outputs()[1]).toEqual(interrupted)
+    expect(storage.publicationOutputs.download(second.id)).toBeNull()
   }
+  await runExportWorker(book, () => outputs()[1]?.state === "released")
+  if (stale?.state === "running") {
+    const db = new Database(":memory:")
+    try {
+      const winner = outputs()[1]
+      db.exec("CREATE TABLE publication_outputs(id TEXT PRIMARY KEY, state TEXT, record_json TEXT)")
+      db.prepare("INSERT INTO publication_outputs VALUES (?, ?, ?)").run(
+        stale.id,
+        winner?.state,
+        JSON.stringify(winner),
+      )
+      const { owner, ...record } = stale
+      const expired = { ...record, expiresAt: new Date(0).toISOString() }
+      expect(expireRender(db, expired)).toEqual(winner)
+    } finally {
+      db.close()
+    }
+  }
+  expect(outputs()).toEqual([first, expect.objectContaining({ id: second?.id, state: "released" })])
   await page.reload()
   const edition = page.locator(".publication-edition").filter({ hasText: id })
   for (const output of storage.publicationOutputs.outputs(id)) {
