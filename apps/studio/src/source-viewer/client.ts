@@ -18,6 +18,7 @@ export const Reader = z.strictObject({
   normalization: NormalizationRevision,
   chapter: z.number().int().nonnegative(),
   span: SourceSpan.nullable(),
+  continuation: SourceSpan.array().max(7).optional(),
 })
 
 export class SourceRequestError extends Error {
