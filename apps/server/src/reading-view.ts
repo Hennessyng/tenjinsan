@@ -39,7 +39,9 @@ export function readingView(
       .map(([anchor, span]) => ({ anchor, chapter, text: span.originalFragment }))
   })
   const first = passages[0]
-  const other = passages.find((p) => p.chapter !== first?.chapter)
+  const other =
+    passages.find((p) => p.chapter !== first?.chapter) ??
+    passages.findLast((p) => p.anchor !== first?.anchor && p.text.trim() !== first?.text.trim())
   const compare = direction.choice === "compare"
   if (!first || (compare && !other)) return null
   const question =

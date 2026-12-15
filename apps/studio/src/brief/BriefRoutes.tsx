@@ -141,6 +141,7 @@ export function BriefRoutes(): ReactElement {
         </details>
         {editor ? (
           <BriefEditor
+            setup={setup}
             view={view}
             onSave={(value) => {
               void submit(value)
