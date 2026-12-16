@@ -1,20 +1,23 @@
-import { localToolInput, StudySetupRevision } from "@reading-studio/contracts"
+import {
+  localToolInput,
+  StudySetupRevision,
+  validatedBatchedSetupSources,
+} from "@reading-studio/contracts"
 import { prepareBookMapScope } from "@reading-studio/generation"
 import { epubEntries, zipFixture } from "@reading-studio/ingestion/test-support"
 import type { ProviderReceipt, StructuredRequest } from "@reading-studio/providers"
 import { createApp } from "@reading-studio/server/app"
 import { studySetupSend } from "@reading-studio/server/study-setup-send"
-import { openStorage } from "@reading-studio/storage"
 import { expect, it } from "vitest"
 import { z } from "zod"
 import { productionIntake } from "../../apps/server/src/intake.ts"
 import {
   bookFixtureAuthority,
   bookFixtureCapacity,
-  closeBookRoute,
 } from "../../apps/worker/tests/book-map-route-fixture.ts"
 import { wholeBookWorker } from "../../apps/worker/tests/whole-book-fixture.ts"
 import { importBook, inventory, RulesAdapter } from "./ten28-book.ts"
+import { checkDenseWindows, resumeReading } from "./ten34-resume.ts"
 
 const capacity = { ...bookFixtureCapacity, grouping: "adjacent-headings-1" } as const
 const origin = "http://127.0.0.1:8787"
@@ -86,13 +89,13 @@ class PackedRules extends RulesAdapter {
   }
 }
 
-it.each(["none", "interrupt", "missing", "altered"] as const)(
+it.each(["none", "interrupt", "missing", "altered", "dense"] as const)(
   "restores uploaded adjacent headings through ordinary setup and worker: %s",
   async (fault) => {
     const fixture = await importBook()
-    const { storage, directory, databasePath, privateDataRoot } = fixture
+    const { storage, directory } = fixture
     const root = `${directory}/upload`
-    const adapter = new PackedRules(fault)
+    const adapter = new PackedRules(fault === "dense" ? "none" : fault)
     try {
       bookFixtureAuthority(fixture, capacity)
       const app = createApp({
@@ -121,7 +124,10 @@ it.each(["none", "interrupt", "missing", "altered"] as const)(
           uploadBodyBytes: 8192,
         },
       })
-      const body = inventory.map((text) => `<h1>${text}</h1>`).join("")
+      const body =
+        fault === "dense"
+          ? `<h1>First</h1>${"<p>Rain.</p>".repeat(80)}<h1>Last</h1>`
+          : inventory.map((text) => `<h1>${text}</h1>`).join("")
       const bytes = zipFixture(
         epubEntries.map(({ name, text }) => ({
           name,
@@ -154,15 +160,19 @@ it.each(["none", "interrupt", "missing", "altered"] as const)(
       if (!setup || !source) throw new TypeError("No upload setup")
       const plan = setup.analysis.processing?.plan
       expect(setup.analysis.processing?.grouping).toBe("adjacent-headings-1")
+      if (fault === "dense") {
+        const windows = validatedBatchedSetupSources(setup, source)
+        expect(windows.flat()).toHaveLength(82)
+        checkDenseWindows({ setup, normalization: source, capacity }, windows)
+        expect(Math.max(...windows.map((w) => w.length))).toBeLessThanOrEqual(32)
+        expect(storage.execution.listSetupJobs(setupId)).toHaveLength(0)
+        return
+      }
       expect(setup.batchedVerificationReserve?.windowHashes).toHaveLength(2)
       const { grouping, ...legacy } = setup.analysis.processing ?? {}
       expect(grouping).toBe(capacity.grouping)
-      expect(
-        StudySetupRevision.safeParse({
-          ...setup,
-          analysis: { ...setup.analysis, processing: legacy },
-        }).success,
-      ).toBe(false)
+      const stale = { ...setup, analysis: { ...setup.analysis, processing: legacy } }
+      expect(StudySetupRevision.safeParse(stale).success).toBe(false)
       expect(plan).toHaveLength(2)
       expect(plan?.map((p) => p.ranges.length)).toEqual([2, 2])
       expect(storage.execution.listSetupJobs(setupId)).toHaveLength(0)
@@ -178,31 +188,33 @@ it.each(["none", "interrupt", "missing", "altered"] as const)(
       )
       expect(adapter.requests).toHaveLength(0)
       const run = wholeBookWorker(fixture, adapter, capacity)
+      const pending = storage.execution.listSetupJobs(setupId).filter((j) => j.state === "queued")
+      expect(pending.length).toBe(1)
       await run.worker.runNext()
       const first = inventory.slice(0, 2)
       const before = fault === "missing" ? [...first, ...first] : first
       expect(adapter.mapped.map((r) => r.text)).toEqual(before)
       if (fault === "missing") expect(adapter.requests[1]?.schemaRepair).toBeDefined()
-      const reopened = openStorage({ databasePath, privateDataRoot })
-      try {
-        const resumed = wholeBookWorker({ ...fixture, storage: reopened }, adapter, capacity)
-        let analysis = resumed.pipeline.prepare(setupId, grantId)
-        for (let i = 0; i < 32; i++) {
-          if ((await resumed.worker.runNext()).kind === "idle") break
-          analysis = resumed.pipeline.prepare(setupId, grantId)
-        }
+      const analysis = await resumeReading(fixture, adapter, { capacity, setupId, grantId })
+      {
         const checked = await app.request(`${origin}/api/checked-summaries/${revision}/${setupId}`)
         expect(checked.status).toBe(fault === "none" ? 200 : 409)
         expect(analysis.status).toBe(fault === "none" ? "successful" : "partial")
-        expect(reopened.sources.getSetup(setupId)).toEqual(setup)
-        const completed = adapter.requests.length
-        resumed.pipeline.prepare(setupId, grantId)
-        expect((await resumed.worker.runNext()).kind).toBe("idle")
-        expect(adapter.requests).toHaveLength(completed)
+        expect(storage.sources.getSetup(setupId)).toEqual(setup)
         if (fault === "none") {
           expect(adapter.mapped.map((p) => p.text)).toEqual(inventory)
           expect(adapter.checkedWindows).toEqual(inventory)
           expect(adapter.synthesisParts).toEqual(analysis.wholeBook?.parts.map((p) => p.id))
+          const prompt = adapter.requests[2]?.prompt.split("\n").at(-1)
+          const [header] = z.array(z.unknown()).parse(JSON.parse(prompt ?? ""))
+          expect(z.object({ parents: z.array(z.unknown()) }).safeParse(header).success).toBe(true)
+          expect(header).toMatchObject({
+            parents: analysis.wholeBook?.maps.map((map) => ({
+              groupId: map.groupId,
+              parts: [map.partId],
+              sections: map.claims.map((claim) => claim.sources[0]?.blockId),
+            })),
+          })
           const sizes = adapter.requests.slice(0, 2).map((r) => {
             return Buffer.byteLength(JSON.stringify(localToolInput("chatgpt-subscription", r)))
           })
@@ -222,12 +234,8 @@ it.each(["none", "interrupt", "missing", "altered"] as const)(
             })
             return { ...r, blocks }
           })
-          const altered = { ...source, resources }
-          expect(() => prepareBookMapScope(StudySetupRevision.parse(setup), altered)).toThrow()
+          expect(() => prepareBookMapScope(setup, { ...source, resources })).toThrow()
         }
-      } finally {
-        await closeBookRoute(reopened)
-        reopened.close()
       }
     } finally {
       await fixture.close()

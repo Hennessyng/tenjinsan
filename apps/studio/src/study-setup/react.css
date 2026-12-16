@@ -57,6 +57,16 @@
 .source-app .setup select {
   width: 100%;
 }
+.source-app .recovery-panel figure {
+  margin: var(--space-4) 0;
+  overflow-wrap: anywhere;
+}
+
+.source-app .recovery-panel figure img {
+  max-width: 100%;
+  height: auto;
+}
+
 .source-app .setup.recovery-panel form label {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

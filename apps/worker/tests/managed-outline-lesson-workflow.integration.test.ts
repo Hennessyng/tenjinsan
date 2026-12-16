@@ -101,6 +101,11 @@ it("resumes separate lesson sections and their support checks without repeating 
   expect(await flow.requests()).toHaveLength(10)
   completedInvocation(await flow.invoke({ fixtureAction: "supported" }))
   expect(await flow.requests()).toHaveLength(11)
+  const frame = (await flow.requests()).at(-1)?.input[0]?.text.split("\n").at(-1)
+  const [check] = z.array(z.unknown()).parse(JSON.parse(frame ?? ""))
+  expect(check).toMatchObject({
+    interpretations: [{ text: JSON.stringify(lessonOutput(flow, 0)), sources: expect.any(Array) }],
+  })
   expect(
     flow.storage.execution.listSetupJobs(flow.setupId).filter((job) => job.stage === "lesson"),
   ).toHaveLength(2)

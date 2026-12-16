@@ -1,8 +1,9 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { z } from "zod"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
 import { captureEditSave } from "../library/useUnsavedEdits.ts"
-import { sourceCommand } from "../source-viewer/client.ts"
+import { SourceRequestError, sourceCommand } from "../source-viewer/client.ts"
+import { FigurePreview, Preview } from "./FigurePreview.tsx"
 
 export const Recovery = z.object({
   state: z.enum(["open", "paused", "superseded"]),
@@ -10,7 +11,9 @@ export const Recovery = z.object({
   accepted: z.literal(false),
   busy: z.boolean(),
   revision: z.string(),
-  assets: z.array(z.object({ order: z.number(), resource: z.string(), text: z.string() })),
+  assets: z.array(
+    z.object({ order: z.number(), resource: z.string(), state: z.string(), text: z.string() }),
+  ),
 })
 
 export function RecoveryPanel(props: {
@@ -23,6 +26,45 @@ export function RecoveryPanel(props: {
   const [saving, wait] = useState(false)
   const [failed, fail] = useState(false)
   const value = props.value
+  const url = new URL(props.endpoint, location.origin)
+  const endpoint = `${url.pathname}/recovery${url.search}`
+  const [preview, show] = useState<{
+    readonly key: string
+    readonly image: z.infer<typeof Preview> | null
+    readonly busy?: boolean
+  }>()
+  const [loading, load] = useState(false)
+  const restored = useRef(false)
+  useEffect(() => {
+    if (restored.current || props.disabled || value.busy || value.state === "superseded") return
+    const params = new URLSearchParams(location.search)
+    const order = Number(params.get("image"))
+    if (
+      params.get("expected") !== value.revision ||
+      !value.assets.some((a) => a.order === order && a.state === "unreviewed")
+    )
+      return
+    restored.current = true
+    document.getElementById(`inspect-${order}`)?.click()
+  }, [props.disabled, value])
+  const key = (order: number) => `${endpoint}:${value.revision}:${order}`
+  async function inspect(order: number) {
+    load(true)
+    show(undefined)
+    try {
+      const input = { action: "preview", order, expected: value.revision }
+      show({ key: key(order), image: await sourceCommand(endpoint, input, Preview) })
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      show({
+        key: key(order),
+        image: null,
+        busy: error instanceof SourceRequestError && error.status === 503,
+      })
+    } finally {
+      load(false)
+    }
+  }
   const paused = value.state === "paused"
   async function change(
     input: { action: "note"; order: number; text: string } | { action: "resolve" | "abandon" },
@@ -30,12 +72,7 @@ export function RecoveryPanel(props: {
     const saved = captureEditSave()
     wait(true)
     try {
-      const url = new URL(props.endpoint, location.origin)
-      const next = await sourceCommand(
-        `${url.pathname}/recovery${url.search}`,
-        { ...input, expected: value.revision },
-        Recovery,
-      )
+      const next = await sourceCommand(endpoint, { ...input, expected: value.revision }, Recovery)
       saved()
       props.onChange(next)
     } catch (error) {
@@ -80,7 +117,7 @@ export function RecoveryPanel(props: {
             : "Check Jobs for active work or unknown outcomes. Return after resolving them."}
         </a>
       ) : (
-        <fieldset disabled={props.disabled || saving || failed}>
+        <fieldset disabled={props.disabled || saving || failed || loading}>
           <legend>{ja ? "ローカルの確認メモ" : "Local review notes"}</legend>
           <p>
             {ja
@@ -97,6 +134,47 @@ export function RecoveryPanel(props: {
                   void change({ action: "note", order: asset.order, text })
               }}
             >
+              {asset.state === "unreviewed" ? (
+                <button
+                  id={`inspect-${asset.order}`}
+                  type="button"
+                  onClick={() => void inspect(asset.order)}
+                >
+                  {ja ? `画像 ${asset.order} を確認` : `Inspect image ${asset.order}`}
+                </button>
+              ) : (
+                <p>
+                  {asset.state === "unavailable"
+                    ? ja
+                      ? "画像が見つかりません。"
+                      : "Image missing."
+                    : ja
+                      ? "この画像は表示できません。"
+                      : "This image cannot be displayed."}
+                  {ja
+                    ? " 原本で確認してください。"
+                    : " Check the original before drawing conclusions."}
+                </p>
+              )}
+              {preview?.key === key(asset.order) &&
+                (preview.image ? (
+                  <FigurePreview
+                    image={preview.image}
+                    asset={asset}
+                    endpoint={url}
+                    expected={value.revision}
+                  />
+                ) : (
+                  <p role="status">
+                    {preview.busy
+                      ? ja
+                        ? "別の画像を処理中です。少し待ってからもう一度お試しください。"
+                        : "Another preview is loading. Try again shortly."
+                      : ja
+                        ? "プレビューを表示できません。原本で確認してください。"
+                        : "Preview unavailable. Check the original; meaning is unknown."}
+                  </p>
+                ))}
               <label>
                 {ja ? "画像" : "Image"} {asset.order} · {asset.resource}
                 <textarea name="text" required maxLength={4096} defaultValue={asset.text} />

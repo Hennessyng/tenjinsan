@@ -58,10 +58,17 @@ export function verificationSamples(
     originalFragment: original.originalFragment.slice(offset, offset + units),
   })
   const partId = `wb-${contentDigest("verification-room-map-reference-1")}`
+  const grouped = execution.setup.analysis.processing?.grouping
+  const coverage = grouped
+    ? scope.originals
+        .filter((span) => span.originalFragment.trim())
+        .map((span) => SourceSpan.parse(span))
+    : [source]
+  if (coverage.length > 32) return null
   const statement = (kind: string) => ({
     id: ContentId.parse(`${partId}-${kind}-0`),
     text: "Synthetic interpretation with a qualification.",
-    sources: [source],
+    sources: kind === "summary" ? coverage : [source],
   })
   const map = ChapterPartMap.parse({
     partId,
@@ -104,7 +111,27 @@ export function verificationSamples(
       findings: entries,
       ...(kind === "map-omission" ? { map } : {}),
     })
-  return { request, mapFindings, findings }
+  const wire = (text: string, sources: readonly SourceSpan[]) => ({
+    text,
+    citations: sources.map(({ resourcePath, blockId, start, end }) => ({
+      resourcePath,
+      blockId,
+      start,
+      end,
+    })),
+  })
+  const outputBytes = Buffer.byteLength(
+    JSON.stringify({
+      ...map,
+      partId: undefined,
+      groupId: undefined,
+      purpose: wire(statement("purpose").text, [source]),
+      claims: [wire(statement("claim").text, [source])],
+      qualifications: [wire(statement("qualification").text, [source])],
+      summary: wire(map.summary.text, coverage),
+    }),
+  )
+  return { request, mapFindings, findings, outputBytes }
 }
 
 export function verificationRoomAssessment(
@@ -140,6 +167,8 @@ export function verificationRoomAssessment(
   const representativeFindings = measure(request("window-findings", findings))
   return {
     fits:
+      (!execution.setup.analysis.processing?.grouping ||
+        sample.outputBytes <= execution.setup.analysis.settings.maxOutputTokens) &&
       scope.originals.reduce((sum, span) => sum + span.originalFragment.length, 0) <= 32000 &&
       emptyMap.fits &&
       emptyFindings.fits &&
@@ -148,6 +177,7 @@ export function verificationRoomAssessment(
       representativeMap.fits &&
       representativeFindings.fits,
     measurements: {
+      outputBytes: sample.outputBytes,
       policy: VERIFICATION_ROOM_PREPROCESSING_VERSION,
       reservedBytes: VERIFICATION_ROOM_BYTES,
       emptyMap,

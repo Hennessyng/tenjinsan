@@ -74,15 +74,16 @@ function requireCurrent(storage: Storage, snapshot: PublicationSnapshot): void {
 export async function renderPublicationOutput(
   storage: Storage,
   output: PublicationOutput,
-  options: { readonly chromiumExecutablePath?: string } = {},
+  options: { readonly chromiumExecutablePath?: string; readonly admission?: string } = {},
 ): Promise<void> {
   if (storage.publicationOutputs.output(output.id)?.state !== "queued") return
   const snapshot = storage.publicationOutputs.get(output.publicationId)
   if (!snapshot) throw new ContractBoundaryError("publication snapshot")
+  const { admission, ...renderer } = options
   let claimedByThisCall = false
   try {
     requireCurrent(storage, snapshot)
-    const claimed = storage.publicationOutputs.claim(output.id)
+    const claimed = storage.publicationOutputs.claim(output.id, admission)
     claimedByThisCall = true
     const resolveAsset = (hash: string) => readFile(storage.blobs.pathFor(hash))
     const bytes =
@@ -90,7 +91,7 @@ export async function renderPublicationOutput(
         ? Buffer.from(await exportHtml(snapshot.publication, resolveAsset, claimed.exportUi))
         : await exportPdf(snapshot.publication, {
             resolveAsset,
-            ...options,
+            ...renderer,
             ...(claimed.exportUi ? { ui: claimed.exportUi } : {}),
           })
     requireCurrent(storage, snapshot)

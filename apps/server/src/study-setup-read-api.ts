@@ -4,10 +4,13 @@ import type {
   StudySetupRevision,
 } from "@reading-studio/contracts"
 import { SetupRevisionId } from "@reading-studio/contracts"
+import { previewEpubImage } from "@reading-studio/ingestion/normalize"
 import type { SourceRepository, Storage } from "@reading-studio/storage"
 import { setupChoices, setupReview } from "@reading-studio/studio/study-setup"
 import type { Context, Hono } from "hono"
+import { captionSpan, previewCaption } from "./epub-caption.ts"
 import { localComparison } from "./local-comparison.ts"
+import { attemptsOcr, previewAction, recognizePreview } from "./local-ocr.ts"
 import type { AppEnvironment } from "./middleware/access.ts"
 import { setupReviewUrl } from "./setup-review-url.ts"
 import type { createSetupContext } from "./study-setup-context.ts"
@@ -18,6 +21,7 @@ type SetupReaders = Pick<
   "owned" | "available" | "unavailable" | "choices" | "local" | "access"
 > & {
   readonly knowledge: Storage["knowledge"] | undefined
+  readonly blobs: Storage["blobs"] | undefined
   readonly commitments: Storage["fullBookConsent"] | undefined
   readonly savedDecision: (
     setup: StudySetupRevision,
@@ -119,6 +123,75 @@ export function configureSetupReadApi(
       !owned(context, { studyId: setup.studyId, editionId: setup.editionId })
     )
       return context.json({ error: "unavailable" }, 404)
+    const preview = previewAction.safeParse(body)
+    if (!preview.success && attemptsOcr.safeParse(body).success)
+      return context.json({ error: "invalid-ocr" }, 400)
+    if (preview.success) {
+      const source = sources.getNormalization(setup.analysis.normalizationRevisionId)
+      const asset = source?.assets?.[preview.data.order - 1]
+      const edition = sources.getEdition(setup.editionId)
+      const refusal = () => {
+        const state = readers.knowledge?.status(context.get("ownerId"), setup.id)
+        if (!state) return context.json({ error: "preview-unavailable" }, 409)
+        if (state.busy) return context.json({ error: "preview-busy" }, 503)
+        if (
+          state.state === "superseded" ||
+          state.revision !== preview.data.expected ||
+          sources.getLatestSetup(setup.studyId)?.id !== setup.id ||
+          (preview.data.action === "ocr" &&
+            asset?.state === "unreviewed" &&
+            preview.data.digest !== asset.digest)
+        )
+          return context.json({ error: "stale" }, 409)
+        return null
+      }
+      if (
+        source &&
+        asset?.state === "unreviewed" &&
+        edition?.format === "epub" &&
+        edition.originalHash === source.editionHash &&
+        readers.blobs
+      ) {
+        const initial = refusal()
+        if (initial) return initial
+        const chapter = source.resources.findIndex((r) => r.path === asset.resource)
+        const resource = source.resources[chapter]
+        const image = await previewEpubImage(
+          readers.blobs.pathFor(source.editionHash),
+          source.editionHash,
+          asset,
+        )
+        if (image === "busy") return context.json({ error: "preview-busy" }, 503)
+        if (image && resource && resource.status !== "excluded") {
+          const changed = refusal()
+          if (changed) return changed
+          if (preview.data.action === "ocr") {
+            const result = await recognizePreview(image.png, preview.data.language)
+            return refusal() ?? context.json(result)
+          }
+          const excerpt = resource.blocks
+            .slice(0, 4)
+            .map((b) => b.text)
+            .join(" ")
+            .slice(0, 240)
+          const spans = captionSpan(source, chapter, image.caption) ?? []
+          if (preview.data.action === "caption") {
+            const [span, ...continuation] = spans
+            if (!span) return context.json({ error: "caption-unavailable" }, 409)
+            return context.json({ edition, normalization: source, chapter, span, continuation })
+          }
+          return context.json({
+            ...image,
+            caption: previewCaption(spans),
+            digest: asset.digest,
+            chapter,
+            excerpt,
+            accepted: false,
+          })
+        }
+      }
+      return context.json({ error: "preview-unavailable" }, 409)
+    }
     const result = readers.knowledge?.local(context.get("ownerId"), setup.id, body)
     return result ? context.json(result) : context.json({ error: "recovery-unavailable" }, 409)
   })

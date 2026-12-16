@@ -74,6 +74,7 @@ export const StudySetupRevision = z
       (processing.preprocessingVersion !== "batched-capacity-4" &&
         processing.preprocessingVersion !== "batched-room-5") ||
       processing.batchReserveId !== reserve.id ||
+      (reserve.parentJobs !== undefined && !processing.grouping) ||
       reserve.analysisKey !== baseAnalysisCacheKey(setup.analysis) ||
       reserve.windowHashes.length !== processing.plan?.length ||
       reserve.capacityId !== processing.capacityId

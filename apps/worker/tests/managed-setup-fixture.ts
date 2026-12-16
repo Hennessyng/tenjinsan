@@ -13,6 +13,7 @@ export type ManagedSetupState = {
   readonly installationId: string
 }
 export type ManagedSetupOptions = {
+  readonly epub?: Uint8Array
   readonly serverCapacity?: boolean
   readonly queueStages?: boolean
   readonly allowSendRefusal?: boolean
@@ -65,14 +66,26 @@ export async function managedSetup(
       headers: { origin, "content-type": "application/json" },
       body: JSON.stringify(data),
     })
-  const drafted = await post(`/api/study-setup/${input.normalizationId}`, {
+  let revision = input.normalizationId
+  if (input.options.epub) {
+    const upload = await app.request(`${origin}/api/imports/upload`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/epub+zip" },
+      body: Buffer.from(input.options.epub),
+    })
+    if (upload.status !== 202) throw new TypeError(`Upload failed: ${upload.status}`)
+    revision = z
+      .object({ normalizationRevisionId: z.string() })
+      .parse(await upload.json()).normalizationRevisionId
+  }
+  const drafted = await post(`/api/study-setup/${revision}`, {
     provider: "chatgpt-subscription",
     model: "study-model",
   })
   if (drafted.status !== 201) throw new TypeError(`Synthetic draft failed: HTTP ${drafted.status}`)
   const setupId = z.object({ setupId: z.string() }).parse(await drafted.json()).setupId
   await input.options.beforeSend?.(input)
-  const sent = await post(`/api/study-setup/${input.normalizationId}/${setupId}`, {
+  const sent = await post(`/api/study-setup/${revision}/${setupId}`, {
     decision: "send",
   })
   if (

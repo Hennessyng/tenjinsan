@@ -44,6 +44,7 @@ export const PublicationOutput = z
     z.strictObject({
       ...output,
       state: z.literal("running"),
+      owner: z.strictObject({ worker: z.uuid(), admission: z.uuid() }).optional(),
       expiresAt: Timestamp,
       error: z.null(),
       artifact: z.null(),

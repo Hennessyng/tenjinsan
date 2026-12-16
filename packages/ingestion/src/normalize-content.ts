@@ -57,7 +57,15 @@ export function originalProse(root: XmlNode) {
   return pieces.join("").replace(/\s+/gu, " ").trim()
 }
 
-export function chapterContent(root: XmlNode, image: (src: string | undefined) => void) {
+export function chapterContent(
+  root: XmlNode,
+  image: (src: string | undefined, node: XmlNode) => void,
+  trace?: {
+    enter(node: XmlNode, offset: number): void
+    leave(node: XmlNode, offset: number): void
+    flush(raw: string, block: TextBlock | undefined): void
+  },
+) {
   if (root.name !== "html" || root.uri !== XHTML) throw new NormalizationError("invalid-xml")
   const body = children(root, "body")[0]
   if (!body) throw new NormalizationError("invalid-xml")
@@ -74,11 +82,12 @@ export function chapterContent(root: XmlNode, image: (src: string | undefined) =
         ...context,
         ...(pageLabel === undefined ? {} : { pageLabel }),
       })
+    trace?.flush(text, normalized ? blocks.at(-1) : undefined)
     text = ""
   }
   const visit = (node: XmlNode) => {
     if (node.uri !== XHTML || blocked.has(node.name)) {
-      if (node.name === "img" && node.uri === XHTML) image(node.attributes.get("src"))
+      if (node.name === "img" && node.uri === XHTML) image(node.attributes.get("src"), node)
       omitted.push(node.name)
       return
     }
@@ -87,6 +96,7 @@ export function chapterContent(root: XmlNode, image: (src: string | undefined) =
       node.attributes.get("id") ?? node.attributes.get("http://www.w3.org/XML/1998/namespace|id")
     const boundary = boundaries.has(node.name) || fragment !== undefined
     if (boundary) flush()
+    trace?.enter(node, text.length)
     const blockStart = blocks.length
     const heading = /^h[1-6]$/u.test(node.name) ? Number(node.name.slice(1)) : context.heading
     context = {
@@ -114,6 +124,7 @@ export function chapterContent(root: XmlNode, image: (src: string | undefined) =
         else visit(child)
       }
     }
+    trace?.leave(node, text.length)
     if (boundary) flush()
     if (
       fragment !== undefined &&

@@ -40,6 +40,30 @@ export function questionStageContract(storage: Storage, job: Job) {
   )
   const first = contract.catalog.citations[0]?.span
   if (!first) throw new ProviderError("bank-incompatible")
+  const dense = setup.analysis.processing?.grouping && evidence.citations.length > 32
+  const positions = new Map<string, number>(contract.catalog.citations.map((c, i) => [c.id, i]))
+  const data = dense
+    ? {
+        legend:
+          "Each citation is an original passage. Finding indices are zero-based positions in citations. Return the corresponding id strings as evidenceRefs.",
+        citations: contract.catalog.citations.map(({ id, span }) => ({
+          id,
+          text: span.originalFragment,
+        })),
+        findings: contract.catalog.findings.map(({ evidenceRefs, ...finding }) => ({
+          ...finding,
+          indices: evidenceRefs.map((id) => {
+            const index = positions.get(id)
+            if (index === undefined) throw new ProviderError("bank-incompatible")
+            return index
+          }),
+        })),
+      }
+    : {
+        citations: contract.catalog.citations,
+        passages: evidence.passages,
+        findings: contract.catalog.findings,
+      }
   const request: StructuredStage = {
     schema: contract.schema,
     sourceWindow: { blockId: first.blockId, start: first.start, end: first.end },
@@ -48,9 +72,7 @@ export function questionStageContract(storage: Storage, job: Job) {
       binding: contract.catalog.binding,
       instructions:
         "Create distinct book-grounded bilingual choice lenses. Include a complication and multiple selectable options for every lens. Ground every lens, rationale and complication in the supplied findings, preserving their qualifications; do not introduce evidence from uncited ranges. Cite only supplied evidenceRefs. Do not author quote spans or revision labels; application resolves exact evidence and identities.",
-      citations: contract.catalog.citations,
-      passages: evidence.passages,
-      findings: contract.catalog.findings,
+      ...data,
     }),
   }
   return { ...contract, request }

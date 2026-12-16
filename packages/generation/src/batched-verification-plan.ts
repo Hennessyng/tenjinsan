@@ -62,7 +62,11 @@ export function approveBatchedVerification(
       maxFindingBatches: budget.maxFindingBatches,
     },
   })
-  if (allowance.plannedAttempts > allowance.remaining)
+  const parents =
+    execution.setup.analysis.processing.grouping && windows.length > 2
+      ? Math.ceil(windows.length / 2)
+      : 0
+  if (allowance.plannedAttempts + parents * 2 > allowance.remaining)
     return { kind: "limited" as const, reason: "attempt-budget-limit" as const }
   const maxVerificationJobs = windows.length + (windows.length + 1) * budget.maxFindingBatches
   const body = {
@@ -73,13 +77,14 @@ export function approveBatchedVerification(
     windowHashes: windows.map((window) => contentDigest(JSON.stringify(window))),
     maxFindingBatches: budget.maxFindingBatches,
     maxVerificationJobs,
-    maxAnalysisJobs: windows.length + 1 + maxVerificationJobs,
-    plannedAttempts: allowance.plannedAttempts,
+    maxAnalysisJobs: windows.length + 1 + maxVerificationJobs + parents,
+    plannedAttempts: allowance.plannedAttempts + parents * 2,
     cap: allowance.cap,
     used: budget.used,
     attemptsPerJob: 2 as const,
     reservedLaterAttempts: allowance.reservedLaterAttempts,
     outputFitGuaranteed: false as const,
+    ...(parents ? { parentJobs: parents } : {}),
     ...(execution.setup.analysis.purpose
       ? {
           purpose: execution.setup.analysis.purpose,

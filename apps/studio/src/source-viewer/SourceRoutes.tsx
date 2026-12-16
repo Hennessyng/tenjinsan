@@ -53,7 +53,7 @@ function MissingSource(): ReactElement {
 }
 
 function SourceReader({ revision }: { readonly revision: string }): ReactElement {
-  const { t } = useLanguage()
+  const { t, locale } = useLanguage()
   const query = new URLSearchParams(window.location.search)
   const setup = encodeURIComponent(query.get("setup") ?? "")
   const passage = encodeURIComponent(query.get("passage") ?? "")
@@ -63,7 +63,34 @@ function SourceReader({ revision }: { readonly revision: string }): ReactElement
   const path = query.has("anchor")
     ? `/api/checked-summaries/${encodeURIComponent(revision)}/${setup}${window.location.search}`
     : ordinary
-  const state = useSource(path, Reader)
+  const image = query.has("image") ? Number(query.get("image")) : undefined
+  const returning = query.has("returnImage") ? Number(query.get("returnImage")) : undefined
+  const occurrence = image ?? returning
+  const expected = query.get("expected") ?? ""
+  const scope = new URLSearchParams({
+    studyId: query.get("studyId") ?? "",
+    editionId: query.get("editionId") ?? "",
+  })
+  const chapterQuery = new URLSearchParams({ chapter: query.get("chapter") ?? "0", lang: locale })
+  const link =
+    occurrence &&
+    setup &&
+    expected &&
+    Number.isSafeInteger(occurrence) &&
+    occurrence > 0 &&
+    occurrence <= 256
+      ? `${scope}&lang=${locale}&setup=${setup}&expected=${encodeURIComponent(expected)}`
+      : null
+  const state = useSource(
+    image === undefined
+      ? returning === undefined
+        ? path
+        : `/api/source-reader/${encodeURIComponent(revision)}?${chapterQuery}`
+      : `/api/study-setup/${encodeURIComponent(revision)}/${setup}/recovery?${scope}`,
+    Reader,
+    image,
+    expected,
+  )
   useEffect(() => {
     if (state.kind !== "ready") return
     const resource = state.value.normalization.resources[state.value.chapter]
@@ -82,6 +109,19 @@ function SourceReader({ revision }: { readonly revision: string }): ReactElement
       </p>
     )
   if (state.kind === "error") {
+    if (image !== undefined && state.status === 503)
+      return (
+        <div>
+          <p role="status">
+            {locale === "ja"
+              ? "別の画像を処理中です。少し待ってから再試行してください。"
+              : "Another preview is loading. Try again shortly."}
+          </p>
+          <button type="button" onClick={() => window.location.reload()}>
+            {locale === "ja" ? "図説明を再読み込み" : "Retry caption"}
+          </button>
+        </div>
+      )
     if (state.status === 401) return <p role="alert">{t("source.reader.retry")}</p>
     if (state.status === 404) return <MissingSource />
     return <p role="alert">{t("source.reader.error")}</p>
@@ -121,7 +161,7 @@ function SourceReader({ revision }: { readonly revision: string }): ReactElement
             {normalization.resources.map((item, index) => (
               <li key={item.path}>
                 <a
-                  href={`${base}?chapter=${index}`}
+                  href={`${base}?chapter=${index}${link ? `&${link}&returnImage=${occurrence}` : ""}`}
                   aria-current={index === chapter ? "page" : undefined}
                 >
                   {t("source.reader.chapter", { n: index + 1 })}
@@ -139,8 +179,31 @@ function SourceReader({ revision }: { readonly revision: string }): ReactElement
             {t("source.reader.chapter", { n: chapter + 1 })}
           </h2>
           <p className="metadata">{resource?.path}</p>
+          {returning && link && !image && (
+            <p>
+              <a href={`${base}?${link}&image=${returning}`}>
+                {locale === "ja" ? "図説明に戻る" : "Return to caption"}
+              </a>
+            </p>
+          )}
+          {image !== undefined && span && (
+            <p>
+              {locale === "ja"
+                ? "原文の図説明です。画像の意味は未確認です。"
+                : "Source caption. The image’s meaning is unverified."}{" "}
+              <a
+                href={`${base}/setup/${setup}?${scope}&lang=${locale}&image=${image}&expected=${encodeURIComponent(expected)}`}
+              >
+                {locale === "ja" ? `画像 ${image} に戻る` : `Return to image ${image}`}
+              </a>
+            </p>
+          )}
           {resource?.status === "included" ? (
             resource.blocks.map((block) => {
+              const highlight =
+                span?.blockId === block.id
+                  ? span
+                  : state.value.continuation?.find((part) => part.blockId === block.id)
               const Passage = headingTags.at(block.heading ?? 0) ?? "p"
               return (
                 <Passage
@@ -149,11 +212,11 @@ function SourceReader({ revision }: { readonly revision: string }): ReactElement
                   tabIndex={-1}
                   style={{ whiteSpace: "pre-wrap" }}
                 >
-                  {span?.blockId === block.id ? (
+                  {highlight ? (
                     <>
-                      {block.text.slice(0, span.start)}
-                      <mark>{block.text.slice(span.start, span.end)}</mark>
-                      {block.text.slice(span.end)}
+                      {block.text.slice(0, highlight.start)}
+                      <mark>{block.text.slice(highlight.start, highlight.end)}</mark>
+                      {block.text.slice(highlight.end)}
                     </>
                   ) : (
                     block.text

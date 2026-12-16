@@ -55,6 +55,8 @@ it("requires real body support per section and on a continued range only for pai
       return linkChapter({ setup: revision, ranges, output, partId: "part", groupId: "group" })
     }
     const both = [a, x, b, y]
+    const exception = span("middle", "Except during storms")
+    expect(() => link([a, x, exception, b, y], both)).toThrow("invalid-citation")
     expect(link([a, b], [a, b]).complete).toBe(true)
     expect(link(both, [a, b], book.setup).complete).toBe(true)
     expect(link(both, [a, x, b, y]).complete).toBe(true)

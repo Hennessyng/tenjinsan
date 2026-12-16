@@ -50,7 +50,11 @@ export function configurePublication(
       history: storage.publicationOutputs.list(study.data).map((snapshot) => ({
         snapshot,
         current: storage.publicationOutputs.current(snapshot),
-        outputs: storage.publicationOutputs.outputs(snapshot.publication.id),
+        outputs: storage.publicationOutputs.outputs(snapshot.publication.id).map((output) => {
+          if (output.state !== "running") return output
+          const { owner, ...visible } = output
+          return visible
+        }),
       })),
     })
     const id = storage.reviews.latestLessonId(study.data)

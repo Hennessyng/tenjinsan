@@ -1,6 +1,7 @@
-import type { FormEvent, ReactElement } from "react"
-import type { z } from "zod"
+import { type FormEvent, type ReactElement, useState } from "react"
+import { z } from "zod"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
+import { sourceCommand } from "../source-viewer/client.ts"
 import type { Brief } from "./client.ts"
 import { BriefSave } from "./client.ts"
 
@@ -38,15 +39,52 @@ const selects = {
 } as const
 
 export function BriefEditor({
+  setup,
   view,
   onSave,
   busy,
 }: {
+  readonly setup?: Brief["setup"]
   readonly view: Brief["view"]
   readonly onSave: (value: z.infer<typeof BriefSave>) => void
   readonly busy: boolean
 }): ReactElement {
-  const { t } = useLanguage()
+  const { t, locale } = useLanguage()
+  const ja = locale === "ja"
+  const [notice, setNotice] = useState("")
+  const revision = setup?.analysis.normalizationRevisionId
+  async function copyQuestion(form: HTMLFormElement | null) {
+    if (!form || !revision || !setup?.id) return
+    const path = `/api/checked-summaries/${encodeURIComponent(revision)}/${encodeURIComponent(setup.id)}`
+    try {
+      const response = await sourceCommand(
+        path,
+        { kind: "open" },
+        z.object({
+          choice: z.enum(["order", "compare"]),
+          view: z.object({ question: z.object({ en: z.string(), ja: z.string() }) }),
+        }),
+      )
+      const en = form.elements.namedItem("originalEn")
+      const jp = form.elements.namedItem("originalJa")
+      if (!(en instanceof HTMLTextAreaElement && jp instanceof HTMLTextAreaElement)) return
+      if (en.value || jp.value) {
+        setNotice(ja ? "入力済みの問いを残しました。" : "Your existing question was kept.")
+        return
+      }
+      en.value = response.view.question.en
+      jp.value = response.view.question.ja
+      en.dispatchEvent(new Event("input", { bubbles: true }))
+      setNotice(ja ? "確認用に問いをコピーしました。" : "Question copied for review.")
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      setNotice(
+        ja
+          ? "利用できる問いがありません。自分の問いを入力してください。"
+          : "No checked question available. Enter your own question.",
+      )
+    }
+  }
   const content = view?.draft.content
   function save(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault()
@@ -89,6 +127,18 @@ export function BriefEditor({
         </>
       ) : (
         <>
+          {setup?.id && revision && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={(event) => void copyQuestion(event.currentTarget.form)}
+              >
+                {ja ? "原文に基づく問いを使う" : "Use checked reading question"}
+              </button>
+              <p role="status">{notice}</p>
+            </>
+          )}
           {text("originalEn", t("brief.editor.originalEn"), "", true)}
           {text("originalJa", t("brief.editor.originalJa"), "", true)}
         </>

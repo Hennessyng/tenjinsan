@@ -20,6 +20,7 @@ import {
   VerificationOutput,
   wholeBookInstructions,
 } from "./whole-book-output.ts"
+import { parentStage } from "./whole-book-parents.ts"
 import { groupMetadata } from "./whole-book-scope.ts"
 
 export function completedMaps(context: WholeBookContext) {
@@ -143,6 +144,12 @@ export function completedVerification(context: WholeBookContext) {
 export function wholeBookStage(context: WholeBookContext, jobId: string): StructuredStage {
   for (const [index, window] of context.scope.windows.entries())
     if (jobId === context.id("map", index)) {
+      if (index && context.setup.analysis.processing?.grouping) {
+        const maps = completedMaps(context)
+        for (let i = 0; i < index; i++)
+          if (!maps[i]?.complete || maps[i]?.partId !== context.id("map", i))
+            throw new BookMapError("foreign-job")
+      }
       const ranges = window.ranges ?? [window]
       const group = context.scope.groups?.find((group) => group.id === window.groupId)
       if (!group) throw new BookMapError("foreign-job")
@@ -174,6 +181,8 @@ export function wholeBookStage(context: WholeBookContext, jobId: string): Struct
   const maps = completedMaps(context)
   if (maps.length !== context.scope.windows.length || maps.some((map) => !map.complete))
     throw new BookMapError("foreign-job")
+  const hierarchy = parentStage(context, jobId, maps)
+  if (hierarchy) return hierarchy
   if (jobId === context.id("synthesis"))
     return {
       processingStep: "book-synthesis",
@@ -211,6 +220,13 @@ export function wholeBookStage(context: WholeBookContext, jobId: string): Struct
           kind: "book-synthesis",
           groupIds: context.scope.groups?.map((group) => group.id),
           groups: context.scope.groups?.map(groupMetadata),
+          ...(context.setup.analysis.processing?.grouping && {
+            parents: context.scope.groups?.map((group) => ({
+              groupId: group.id,
+              parts: maps.filter((m) => m.groupId === group.id).map((m) => m.partId),
+              sections: group.ranges.filter((r) => r.heading).map((r) => r.blockId),
+            })),
+          }),
           maps,
         },
       ],

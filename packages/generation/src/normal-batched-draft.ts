@@ -66,6 +66,10 @@ export async function proposeNormalBatchedDraft(input: {
         : {}),
     })
     if (mapped.kind !== "ready") return limited(mapped.reason)
+    const parents =
+      input.setup.analysis.processing.grouping && mapped.windows.length > 2
+        ? Math.ceil(mapped.windows.length / 2)
+        : 0
     let maxFindingBatches = NORMAL_MAX_FINDING_BATCHES
     while (maxFindingBatches > 0) {
       const allowance = wholeBookAllowance({
@@ -75,7 +79,7 @@ export async function proposeNormalBatchedDraft(input: {
         ...(input.setup.analysis.purpose ? { purpose: input.setup.analysis.purpose } : {}),
         verification: { version: BATCHED_VERIFICATION_VERSION, maxFindingBatches },
       })
-      if (allowance.plannedAttempts <= allowance.remaining) break
+      if (allowance.plannedAttempts + parents * 2 <= allowance.remaining) break
       maxFindingBatches--
     }
     if (maxFindingBatches === 0) return limited("attempt-budget-limit")

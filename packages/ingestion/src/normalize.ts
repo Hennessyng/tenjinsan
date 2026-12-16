@@ -4,16 +4,22 @@ import { epubAssets } from "./epub-assets.ts"
 import { chapterContent, originalProse, type TextBlock } from "./normalize-content.ts"
 import { navigation } from "./normalize-navigation.ts"
 import { children, NormalizationError, reference, xml } from "./normalize-xml.ts"
+import { previewImage } from "./preview-epub-image.ts"
 import { inspectZip } from "./zip-inspection.ts"
 
 type Role = "main-chapter" | "supplementary"
 type Chapter = { readonly path: string; readonly role: Role; readonly blocks: readonly TextBlock[] }
 type Skipped = { readonly path: string; readonly role?: Role; readonly reason: string }
 
-export async function normalizeEpub(file: FileHandle) {
+export const previewEpubImage = previewImage(readEpub)
+
+export function normalizeEpub(file: FileHandle) {
+  return readEpub(file, new Map())
+}
+
+async function readEpub(file: FileHandle, files: Map<string, Uint8Array>) {
   const bytes = (await file.stat()).size
   if (bytes > DEFAULT_ARCHIVE_LIMITS.compressedBytes) throw new ArchiveError("limit-exceeded")
-  const files = new Map<string, Uint8Array>()
   await inspectZip(file, { bytes, limits: DEFAULT_ARCHIVE_LIMITS, capture: files })
   const document = (path: string, context: "metadata" | "xhtml" = "metadata") => {
     const data = files.get(path)

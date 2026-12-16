@@ -28,7 +28,11 @@ export const BriefState = z.object({
       }),
     })
     .nullable(),
-  setup: z.object({ studyId: z.string(), analysis: z.object({ scope: Scope }) }),
+  setup: z.object({
+    id: z.string().optional(),
+    studyId: z.string(),
+    analysis: z.object({ scope: Scope, normalizationRevisionId: z.string().optional() }),
+  }),
   descendants: z.array(z.object({ id: z.string(), kind: z.string(), status: z.string() })),
 })
 export type Brief = z.infer<typeof BriefState>

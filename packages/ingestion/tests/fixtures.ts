@@ -90,3 +90,11 @@ export function encryptionFixture(
 ): string {
   return `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#"><EncryptionMethod Algorithm="${algorithm}"/><CipherData><CipherReference URI="${uri}"/></CipherData></EncryptedData></encryption>`
 }
+
+import jpeg from "jpeg-js"
+
+export function syntheticJpeg(width = 24, height = 16) {
+  const data = Buffer.alloc(width * height * 4, 255)
+  data.fill(0, 0, Math.floor(height / 2) * width * 4)
+  return jpeg.encode({ width, height, data, comments: ["SYNTHETIC-METADATA"] }, 90).data
+}

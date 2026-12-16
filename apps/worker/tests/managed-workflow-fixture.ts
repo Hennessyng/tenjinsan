@@ -67,8 +67,10 @@ export async function managedWorkflowFixture(
         : resource,
     ),
   }
-  storage.sources.persistDocument({ edition: graph.edition, normalization })
-  storage.sources.createStudy({ id: graph.setup.studyId, ownerId, editionId: graph.edition.id })
+  if (!input.epub) {
+    storage.sources.persistDocument({ edition: graph.edition, normalization })
+    storage.sources.createStudy({ id: graph.setup.studyId, ownerId, editionId: graph.edition.id })
+  }
   const metadata = LocalSubscriptionSession.parse({
     status: "connected",
     generation: "00000000-0000-4000-8000-000000000001",
@@ -82,6 +84,7 @@ export async function managedWorkflowFixture(
   })
   const capacity = {
     ...fixtureCapacity,
+    ...(input.epub ? { grouping: "adjacent-headings-1" as const } : {}),
     provider: "chatgpt-subscription" as const,
     model: "study-model",
     id: "synthetic-managed-workflow-v1",
@@ -106,6 +109,8 @@ export async function managedWorkflowFixture(
     options: input,
   })
   const grantId = `grant-${setupId}`
+  const setup = storage.sources.getSetup(setupId)
+  if (!setup) throw new TypeError("Missing managed setup")
   function authority() {
     return {
       storage,
@@ -116,14 +121,14 @@ export async function managedWorkflowFixture(
       clock: () => new Date(),
     }
   }
-  function worker() {
+  function worker(target = storage) {
     return new WorkerRuntime({
-      storage,
+      storage: target,
       clock: () => new Date(),
       leaseDurationMs: 120000,
       tokenFactory: randomUUID,
       attemptIdFactory: () => randomUUID(),
-      resolveStage: (job) => resolveProductionStage(authority(), job),
+      resolveStage: (job) => resolveProductionStage({ ...authority(), storage: target }, job),
     })
   }
   async function invoke(...responses: readonly unknown[]) {
@@ -148,14 +153,15 @@ export async function managedWorkflowFixture(
     attach,
     app,
     sent,
-    normalizationId: normalization.id,
+    normalizationId: setup.analysis.normalizationRevisionId,
     get session() {
       return session
     },
-    studyId: graph.setup.studyId,
+    studyId: setup.studyId,
     metadata,
     capacity: certifiedFixture,
     authority,
+    worker,
     respond,
     invoke,
     get login() {

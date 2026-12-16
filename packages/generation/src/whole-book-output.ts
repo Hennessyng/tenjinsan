@@ -104,8 +104,6 @@ export function linkChapter(input: {
 
 function requireSectionSupport(ranges: readonly SourceWindow[], map: ChapterPartMap) {
   const spans = chapterFindings(map).flatMap((finding) => finding.sources)
-  let needsBody = false
-  let bodyCited = false
   for (const range of ranges) {
     const cited = spans.some(
       (span) =>
@@ -115,22 +113,13 @@ function requireSectionSupport(ranges: readonly SourceWindow[], map: ChapterPart
         span.end <= range.end &&
         span.originalFragment.trim().length > 0,
     )
-    if (range.heading) {
-      if (!cited || (needsBody && !bodyCited)) throw new BookMapError("invalid-citation")
-      needsBody = false
-      bodyCited = false
-    } else if (range.text.trim()) {
-      if (range.start > 0 && !cited) throw new BookMapError("invalid-citation")
-      needsBody = true
-      bodyCited ||= cited
-    }
+    if ((range.heading || range.text.trim()) && !cited) throw new BookMapError("invalid-citation")
   }
-  if (needsBody && !bodyCited) throw new BookMapError("invalid-citation")
 }
 
 export function mapInstruction(setup: StudySetupRevision) {
   return setup.analysis.processing?.grouping
-    ? `${wholeBookInstructions.map} Cite each heading, plus nonblank body evidence in each supplied section with prose, including each continued range. Cite only the supplied offsets.`
+    ? `${wholeBookInstructions.map} Cite each heading and every nonblank body range, including each continued range. Cite only the supplied offsets.`
     : wholeBookInstructions.map
 }
 
