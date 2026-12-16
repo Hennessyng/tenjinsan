@@ -20,7 +20,7 @@ import type { SourceWindow } from "./book-map-output.ts"
 import { bookMapRequest } from "./book-map-request.ts"
 import { plannedWindowOriginals, verificationRoomAssessment } from "./verification-room.ts"
 import { wholeBookAllowance } from "./whole-book-budget.ts"
-import { chapterWireSchema, wholeBookInstructions } from "./whole-book-output.ts"
+import { chapterWireSchema, mapInstruction } from "./whole-book-output.ts"
 import { groupMetadata, wholeBookGroups } from "./whole-book-scope.ts"
 
 const version = "cross-heading-preview-1"
@@ -111,7 +111,8 @@ export async function headingPreview(input: Input) {
   }
 }
 
-async function packing(input: Input) {
+export async function packing(input: Input, extraRoom = 0) {
+  if (!Number.isSafeInteger(extraRoom) || extraRoom < 0) throw new RangeError("Invalid headroom")
   const { setup, normalization, capacity } = input
   const blocks = reviewedSourceBlocks(setup, normalization)
   const originals = batchOriginals(input)
@@ -137,7 +138,7 @@ async function packing(input: Input) {
           model: setup.analysis.model,
           settings: setup.analysis.settings,
           schema: chapterWireSchema,
-          instruction: wholeBookInstructions.map,
+          instruction: mapInstruction(setup),
           signal: new AbortController().signal,
           blocks: [
             { kind: "chapter-map", groupId, sections: [...sections.values()], membership },
@@ -159,7 +160,13 @@ async function packing(input: Input) {
       inputTokens: capacity.countInputTokens(request),
       outputTokens: request.settings.maxOutputTokens,
       checks: check.measurements,
-      fits: check.fits && requestFitsCapacity(request, reserved, capacity),
+      fits:
+        check.fits &&
+        requestFitsCapacity(request, reserved + extraRoom, capacity) &&
+        (!extraRoom ||
+          (check.measurements !== null &&
+            check.measurements.representativeMap.freeBytes >= extraRoom &&
+            check.measurements.representativeFindings.freeBytes >= extraRoom)),
     }
   }
   const limits = {
