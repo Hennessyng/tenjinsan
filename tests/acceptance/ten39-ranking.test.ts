@@ -15,6 +15,36 @@ const limit = "Shelter is unavailable except in daylight."
 const mentions = Array.from({ length: 35 }, (_, i) => `Shelter appears in entry ${i}.`)
 const source = [...mentions, "Shelter (避難所).", english, japanese, exception, limit].join(" ")
 
+it.each(["Tidal range appears in the log.", "Tidal range varies except at slack water."])(
+  "ranks an embedded definition above %s",
+  async (mention) => {
+    const definition = "The term tidal range means the difference between high and low water."
+    const book = await library([mention, definition])
+    try {
+      const response = await client(book.storage)({ kind: "search", query: "tidal range" })
+      const { hits } = page.parse(await response.json())
+      expect(hits[0]?.text).toBe(definition)
+      expect(hits[1]?.text).toBe(mention)
+    } finally {
+      await book.close()
+    }
+  },
+)
+
+it("keeps a pasted passage ahead of incidental caveats in hybrid search", async () => {
+  const exact = "Morning bells signal arrival."
+  const book = await library([
+    ...Array.from({ length: 25 }, (_, i) => `Morning bells never signal arrival near pier ${i}.`),
+    exact,
+  ])
+  try {
+    const response = await client(book.storage)({ kind: "search", query: exact })
+    expect(page.parse(await response.json()).hits[0]?.text).toBe(exact)
+  } finally {
+    await book.close()
+  }
+})
+
 it("walks the whole ranking without duplicate IDs and keeps related exceptions visible", async () => {
   const book = await library([source])
   try {
