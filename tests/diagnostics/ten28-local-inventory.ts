@@ -17,7 +17,7 @@ const excluded = new Set(
   "script style iframe object embed template link meta img audio video source".split(" "),
 )
 
-function bodyInventory(root: XmlNode, image: (src: string) => void) {
+function bodyInventory(root: XmlNode, image: (src: string | undefined) => void) {
   const body = children(root, "body")[0]
   if (!body) throw new TypeError("Invalid chapter")
   const omitted = new Set<string>()
@@ -35,7 +35,7 @@ function bodyInventory(root: XmlNode, image: (src: string) => void) {
   function walk(node: XmlNode) {
     if (node.uri !== XHTML || excluded.has(node.name)) {
       const src = node.attributes.get("src")
-      if (node.uri === XHTML && node.name === "img" && src) image(src)
+      if (node.uri === XHTML && node.name === "img") image(src)
       omitted.add(`removed:${node.name}`)
       return
     }
@@ -97,6 +97,7 @@ export async function inspectOriginal(file: FileHandle) {
   }
   const refs = children(opf, "spine").flatMap((node) => children(node, "itemref"))
   const uses = new Map<string, number>()
+  const occurrences: { resource: string; target: string | null }[] = []
   const used = new Set<string>()
   const spine = refs.map((ref, index) => {
     const id = ref.attributes.get("idref") ?? ""
@@ -115,7 +116,8 @@ export async function inspectOriginal(file: FileHandle) {
     const body = reason
       ? null
       : bodyInventory(document(path, "xhtml"), (src) => {
-          const target = imagePath(path, src)
+          const target = src ? imagePath(path, src) : null
+          occurrences.push({ resource: path, target })
           if (target) uses.set(target, (uses.get(target) ?? 0) + 1)
         })
     return { ordinal: index + 1, path, supplementary, reason, body }
@@ -158,7 +160,7 @@ export async function inspectOriginal(file: FileHandle) {
       images.resolvedImageUses += occurrences
     }
   }
-  return { spine, outside, images }
+  return { spine, outside, images, occurrences }
 }
 
 export function inventoryReport(

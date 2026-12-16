@@ -28,7 +28,7 @@ export class OfflineReceipts {
     this.db = new Database(run.path, { fileMustExist: true })
   }
 
-  bind(binding: Digest) {
+  bind(binding: Digest, maximum = Number.MAX_SAFE_INTEGER) {
     this.db.pragma("synchronous = FULL")
     if (this.run.mode === "create") {
       this.db.exec(`CREATE TABLE offline_run(binding TEXT PRIMARY KEY, attempts INTEGER NOT NULL);
@@ -37,6 +37,13 @@ export class OfflineReceipts {
     }
     const row = this.db.prepare("SELECT attempts FROM offline_run WHERE binding=?").get(binding)
     if (!row) throw new OfflineStop("stale")
+    const consistent = this.db
+      .prepare(`SELECT 1 FROM offline_run WHERE binding=?
+      AND (SELECT count(*) FROM offline_run)=1 AND attempts BETWEEN 0 AND ?
+      AND attempts=(SELECT count(*) FROM replies)
+      AND NOT EXISTS (SELECT 1 FROM replies WHERE position < 1 OR position > offline_run.attempts)`)
+      .get(binding, maximum)
+    if (!consistent) throw new OfflineStop("corrupt")
   }
 
   async next(request: Digest, respond: () => unknown): Promise<unknown> {

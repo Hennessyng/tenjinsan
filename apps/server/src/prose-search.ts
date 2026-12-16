@@ -129,16 +129,17 @@ export function buildIndex(rows: Rows, counts = indexCounts()): Index | null {
   return index
 }
 
-function relation({ fragment, ...row }: Rows[number]) {
+function relation({ fragment, ...row }: Rows[number], searchOnly = false) {
   if (fragment) return []
   const wording = fold(row.text)
   if (
     /[「」『』“”"'‘’:,;、()]|という|ではない|によれば|によると|かもしれ|とされ|と述べ|とは限ら|だろう|ならば/u.test(
       wording,
     ) ||
-    /\b(no|not|never|says?|said|claims?|reports?|according|denies|if|unless|argues?|suggests?|believes?|may|might|possibly|perhaps|and|or|but|he|she|they|it|them|this|that)\b/u.test(
+    /\b(no|not|never|says?|said|claims?|reports?|according|denies|if|unless|argues?|suggests?|believes?|may|might|possibly|perhaps|or|but|he|she|they|it|them|this|that)\b/u.test(
       wording,
     ) ||
+    (!searchOnly && /\band\b/u.test(wording)) ||
     wording.match(/\b(?:means|supports|qualifies|contradicts)\b|とは/gu)?.length !== 1
   )
     return []
@@ -176,7 +177,11 @@ export function discover(rows: Rows, index: Index, query: z.infer<typeof Query>)
   let phrase = ""
   switch (query.kind) {
     case "graph":
-      return { accepted: false, attribution: "unverified", edges: rows.flatMap(relation) }
+      return {
+        accepted: false,
+        attribution: "unverified",
+        edges: rows.flatMap((row) => relation(row)),
+      }
     case "related": {
       const seed = index.find((row) => row.id === query.id)
       if (!seed) return null
@@ -209,9 +214,11 @@ export function discover(rows: Rows, index: Index, query: z.infer<typeof Query>)
     const exact = literalMatch(row.text, phrase) ? 1 : 0
     const lexical = exact + doc.words.filter((w) => words.has(w)).length / Math.max(1, words.size)
     const alias = [...aliases].find((label) => fold(row.text).includes(label))
-    const definition = relation(row).some(
-      (e) => e.type === "defines" && (fold(e.from) === phrase || aliases.has(fold(e.from))),
-    )
+    const definition = relation(row, query.kind === "search").some((edge) => {
+      if (edge.type !== "defines") return false
+      const subject = fold(edge.from)
+      return subject === phrase || subject === `the term ${phrase}` || aliases.has(subject)
+    })
     const caveat =
       /\b(except|unless|however|not|never|contradicts)\b|ただし|例外|一方|ではない/iu.test(row.text)
     const qualification = Boolean((lexical || alias) && caveat)
@@ -228,6 +235,7 @@ export function discover(rows: Rows, index: Index, query: z.infer<typeof Query>)
       case "hybrid":
         if (!lexical && !alias && context < 0.05) return []
         score = lexical + context + (alias ? 1 : 0) + (definition ? 5 : qualification ? 3 : 0)
+        if (query.kind === "search" && fold(row.text.trim()) === phrase) score += 10
         break
       default:
         return assertNever(query.mode)
