@@ -13,6 +13,7 @@ export const SavedProcessSummary = z.object({
   output: z.unknown(),
   attempts: z.number(),
   usageReported: z.boolean(),
+  failure: z.string().nullable(),
 })
 export type ProcessFixture = Awaited<ReturnType<typeof summaryProcessFixture>>
 
@@ -107,6 +108,7 @@ export async function sendProcessSummary(
   fixture: ProcessFixture,
   setup: {
     readonly setupId: string
+    readonly sent?: () => void
     readonly normalization: { readonly id: string; readonly coverage: "complete" | "partial" }
   },
 ) {
@@ -123,6 +125,7 @@ export async function sendProcessSummary(
   )
   await page.getByRole("button", { name: "Send for summary" }).click()
   expect((await sent).status()).toBe(202)
+  setup.sent?.()
   await expect
     .poll(
       async () =>
@@ -131,7 +134,7 @@ export async function sendProcessSummary(
         ).job?.state,
       { timeout: 20000 },
     )
-    .toBe("completed")
+    .toMatch(/^(completed|failed)$/)
   await page.getByRole("button", { name: "Refresh saved status" }).click()
   return SavedProcessSummary.parse(
     await (await page.request.get(`${fixture.origin}${endpoint}`)).json(),

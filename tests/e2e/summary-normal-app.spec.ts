@@ -1,5 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { writeFile } from "node:fs/promises"
 import { expect, test } from "@playwright/test"
 import { z } from "zod"
 import {
@@ -16,9 +15,7 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
   page,
 }) => {
   // Given: real production application/worker children; only the managed-provider boundary is fake.
-  const artifacts = resolve(".sisyphus/runs/TEN-30/normal-app")
-  await mkdir(artifacts, { recursive: true })
-  const fixture = await summaryProcessFixture(artifacts)
+  const fixture = await summaryProcessFixture()
   const errors: string[] = []
   const consoleErrors: string[] = []
   const browserPosts: string[] = []
@@ -71,11 +68,15 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
         await expect(page.getByText("removed:script", { exact: true })).toBeVisible()
         await expect(page.getByText("outside-spine", { exact: true })).toBeVisible()
       }
-      await page.screenshot({ path: join(artifacts, `${format}-review.png`) })
       const view = await sendProcessSummary(page, fixture, setup)
       const expected = processSummary(format === "epub" ? "EPUB" : "TXT")
       expect(view.output).toEqual(expected)
-      expect(view).toMatchObject({ attempts: 1, usageReported: true })
+      expect(view).toMatchObject({
+        attempts: 1,
+        usageReported: true,
+        job: { state: "completed" },
+        failure: null,
+      })
       await expect(page.getByText(expected.summary, { exact: true })).toBeVisible()
       await expect(page.getByText(expected.keyIdeas[0] ?? "", { exact: true })).toBeVisible()
       await expect(page.getByText(expected.qualifications[0] ?? "", { exact: true })).toBeVisible()
@@ -84,7 +85,6 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
       expect(await fixture.requests()).toHaveLength(accepted.length)
       expect(consoleErrors).toEqual([])
       await page.locator("#summary-status").scrollIntoViewIfNeeded()
-      await page.screenshot({ path: join(artifacts, `${format}-saved-status.png`) })
     }
     // When: unsupported envelopes and empty input are refused before any book transmission.
     const beforeRefusal = fixture.counts()
@@ -187,9 +187,6 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
             })
             .click()
           await expect(page.locator("#summary-content")).toBeFocused()
-          await page.screenshot({
-            path: join(artifacts, `${item.format}-reopen-${locale}-${width}.png`),
-          })
           const restored = SavedProcessSummary.parse(
             await (
               await page.request.get(
@@ -222,29 +219,9 @@ test("normal app imports EPUB and TXT, sends each once, then reopens SQLite summ
     expect(
       (await fixture.activity()).filter((event) => event.method === "dispatch-session"),
     ).toHaveLength(2)
-    await writeFile(
-      join(artifacts, "results.json"),
-      JSON.stringify(
-        {
-          mode: "normal-production-app-and-worker",
-          responseInterception: false,
-          generations: fixture.generations,
-          accepted,
-          fakeDispatches: 2,
-          reopenConnectionActivity: 0,
-          reopenSummaryMutations: 0,
-          reopenLibrarySelections: browserPosts.length - postsAtReopen,
-          browserErrors: errors,
-          expectedRefusalConsole: consoleErrors,
-          finalCounts: beforeRestart,
-          widths: [375, 768, 1280],
-          locales: ["en", "ja"],
-        },
-        null,
-        2,
-      ),
-    )
   } finally {
     await fixture.close()
   }
+  const phase = z.enum(["before", "after"]).optional().parse(process.env["SUMMARY_PHASE"])
+  if (phase) await writeFile(`${phase}-guards`, "pass", { flag: "wx", mode: 0o600 })
 })
