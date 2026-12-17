@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { openStorage } from "@reading-studio/storage"
@@ -13,12 +13,11 @@ const Ready = z.object({
   pid: z.number(),
   origin: z.url().optional(),
 })
-export async function summaryProcessFixture(artifacts: string) {
+export async function summaryProcessFixture() {
   const root = await mkdtemp(join(tmpdir(), "ten30-summary-process-"))
   await Promise.all([
     mkdir(join(root, "empty-profile"), { mode: 0o700 }),
     mkdir(join(root, "private"), { mode: 0o700 }),
-    mkdir(artifacts, { recursive: true }),
   ])
   await writeFile(join(root, "connection"), "connected")
   await writeFile(join(root, "activity.jsonl"), "")
@@ -29,11 +28,11 @@ export async function summaryProcessFixture(artifacts: string) {
   )
   await writeFile(join(root, "cursor"), "0")
   const binary = join(root, "fake-app-server")
-  await writeFile(
-    binary,
-    `#!/bin/sh\nexec "${process.execPath}" "${resolve("apps/worker/tests/managed-workflow-rpc.cjs")}" "control:${root}" "$@"\n`,
-    { mode: 0o700 },
-  )
+  const rpc = resolve(import.meta.dirname, "../../apps/worker/tests/managed-workflow-rpc.cjs")
+  const args = [process.execPath, rpc, `control:${root}`]
+    .map((value) => `'${value.replaceAll("'", "'\\''")}'`)
+    .join(" ")
+  await writeFile(binary, `#!/bin/sh\nexec ${args} "$@"\n`, { mode: 0o700 })
   const environment: NodeJS.ProcessEnv = {
     PATH: process.env["PATH"],
     HOME: root,
@@ -57,7 +56,6 @@ export async function summaryProcessFixture(artifacts: string) {
     readonly signal: null
   }[] = []
   let origin = ""
-  let generation = 0
   async function child(role: "api" | "worker") {
     const entry = {
       api: "apps/server/src/testing/summary-process-entry.ts",
@@ -68,31 +66,22 @@ export async function summaryProcessFixture(artifacts: string) {
       [
         "--disable-warning=ExperimentalWarning",
         "--experimental-transform-types",
-        entry[role],
+        resolve(import.meta.dirname, "../..", entry[role]),
         role,
       ],
       {
         env: { ...environment, TRUSTED_ORIGINS: origin },
-        stdio: ["ignore", "pipe", "pipe", "ipc"],
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
       },
     )
     children.push(processChild)
-    const pendingLogs: Promise<void>[] = []
-    for (const stream of [processChild.stdout, processChild.stderr])
-      stream?.on("data", (chunk: Buffer) => {
-        pendingLogs.push(
-          appendFile(join(artifacts, `${generation}-${role}-${processChild.pid}.log`), chunk),
-        )
-      })
     const exited = once(processChild, "exit")
     const message = await Promise.race([
       once(processChild, "message", { signal: AbortSignal.timeout(15000) }).then(([value]) =>
         Ready.parse(value),
       ),
       exited.then(([code, signal]) => {
-        throw new TypeError(
-          `${role} exited before readiness (${code}/${signal}); see owned process log`,
-        )
+        throw new TypeError(`${role} exited before readiness (${code}/${signal})`)
       }),
     ])
     return {
@@ -112,7 +101,6 @@ export async function summaryProcessFixture(artifacts: string) {
             void exited.then(() => clearTimeout(timeout))
           }),
         ])
-        await Promise.all(pendingLogs)
         if (code !== 0 || signal !== null)
           throw new TypeError(`Owned ${role} stopped with ${code}/${signal}`)
         stopped.push({ role, pid: z.number().parse(processChild.pid), code, signal })
@@ -122,7 +110,6 @@ export async function summaryProcessFixture(artifacts: string) {
   let api: Awaited<ReturnType<typeof child>> | undefined
   let worker: Awaited<ReturnType<typeof child>> | undefined
   async function start() {
-    generation++
     api = await child("api")
     origin = z.string().parse(api.message.origin)
     worker = await child("worker")
@@ -154,9 +141,31 @@ export async function summaryProcessFixture(artifacts: string) {
   }
   return {
     root,
-    artifacts,
     generations,
     stopped,
+    receipt(setupId: string) {
+      const storage = openStorage({
+        databasePath: join(root, "studio.sqlite"),
+        privateDataRoot: join(root, "private"),
+      })
+      try {
+        const job = storage.execution.getJob(`summary-${setupId}`)
+        if (!job) throw new TypeError("missing-job")
+        const attempts = storage.execution.listAttempts(job.runId)
+        const first = attempts[0]
+        if (attempts.length !== 1 || first?.state !== "response-received")
+          throw new TypeError("missing-single-response")
+        const bytes = storage.execution.getAttemptReceipt(first.id)
+        if (!bytes) throw new TypeError("missing-receipt")
+        const receipt = z
+          .object({ kind: z.literal("output"), text: z.string() })
+          .parse(JSON.parse(new TextDecoder().decode(bytes)))
+        const value: unknown = JSON.parse(receipt.text)
+        return { value, usage: first.usage, jobUsage: job.usage, state: first.state }
+      } finally {
+        storage.close()
+      }
+    },
     get origin() {
       return origin
     },
@@ -187,13 +196,6 @@ export async function summaryProcessFixture(artifacts: string) {
     async close() {
       try {
         await stop()
-        await copyFile(join(root, "studio.sqlite"), join(artifacts, "synthetic-library.sqlite"))
-        await copyFile(join(root, "requests.jsonl"), join(artifacts, "provider-requests.jsonl"))
-        await copyFile(join(root, "activity.jsonl"), join(artifacts, "provider-activity.jsonl"))
-        await writeFile(
-          join(artifacts, "processes.json"),
-          JSON.stringify({ generations, stopped }, null, 2),
-        )
       } finally {
         for (const item of children)
           if (item.exitCode === null && item.signalCode === null) item.kill("SIGKILL")
