@@ -59,8 +59,20 @@ const ordinal = z.number().int().positive()
 const count = z.number().int().nonnegative()
 const PreparationInventory = z.object({
   sourceUnits: count,
+  extractedUnits: count,
+  blocks: z.array(z.object({ unit: ordinal, block: ordinal, section: ordinal })).readonly(),
   textBlocks: count,
   auditSections: count,
+  sections: z
+    .array(
+      z.object({
+        provenance: z.enum(["inferred", "heading"]),
+        level: ordinal.max(6).nullable(),
+        parent: ordinal.nullable(),
+      }),
+    )
+    .readonly(),
+  recoveredUnits: count,
   includedUnits: count,
   plannedUnits: count,
   recovery: z.array(z.object({ unit: ordinal.nullable(), omission: ordinal })).readonly(),

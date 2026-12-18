@@ -25,7 +25,9 @@ export function PreparationPlan({ value }: { readonly value: PreparationReview }
         <details>
           <summary>{ja ? "原文の範囲と抽出漏れ" : "Primary ranges and omissions"}</summary>
           <p>
-            {inventory.plannedUnits} / {inventory.includedUnits} UTF-16 ·{" "}
+            {ja ? "抽出済み" : "Extracted"}: {inventory.recoveredUnits} ·{" "}
+            {ja ? "確認範囲" : "Review scope"}: {inventory.includedUnits} ·{" "}
+            {ja ? "計画済み" : "Planned"}: {inventory.plannedUnits} UTF-16 ·{" "}
             {ja ? "抽出漏れの件数" : "Recorded omissions"}: {inventory.recovery.length}
           </p>
           {measured && (

@@ -233,6 +233,7 @@
   "source.reader.chapters": "章",
   "source.reader.contents": "目次",
   "source.reader.chapter": "第{n}章",
+  "source.reader.unit": "原文単位 {n}",
   "source.reader.excludedSuffix": "除外",
   "source.reader.resourceExcluded": "この資料は除外されました：{reason}。表示できる本文はありません。",
   "source.reader.reasonUnavailable": "利用不可",

@@ -1,11 +1,13 @@
 import type { ReactElement } from "react"
-import { useContext, useEffect } from "react"
+import { useContext, useEffect, useState } from "react"
 import { useLanguage } from "../i18n/LanguageProvider.tsx"
 import { LibraryFrameContext } from "../library/LibraryShell.tsx"
 import { ReadSourceLink } from "../library/ReadSourceLink.tsx"
 import { Reader } from "./client.ts"
 import { SourceDetails, sourceLocation } from "./SourceDetails.tsx"
 import { SourceLibrary } from "./SourceLibrary.tsx"
+import { SourceOverview } from "./SourceOverview.tsx"
+import { useReaderFocus } from "./useReaderFocus.ts"
 import { useSource } from "./useSource.ts"
 
 const headingTags = ["p", "h1", "h2", "h3", "h4", "h5", "h6"] as const
@@ -41,9 +43,12 @@ export function SourceFrame({ children }: { readonly children: ReactElement }): 
 
 function MissingSource(): ReactElement {
   const { t } = useLanguage()
+  useReaderFocus("missing-source", true)
   return (
-    <hgroup className="workspace-error">
-      <h1>{t("source.missing.title")}</h1>
+    <hgroup className="workspace-error" role="alert">
+      <h1 id="missing-source" tabIndex={-1}>
+        {t("source.missing.title")}
+      </h1>
       <p>{t("source.missing.body")}</p>
       <p>
         <a href="/sources">{t("source.missing.back")}</a>
@@ -55,11 +60,20 @@ function MissingSource(): ReactElement {
 function SourceReader({ revision }: { readonly revision: string }): ReactElement {
   const { t, locale } = useLanguage()
   const query = new URLSearchParams(window.location.search)
+  const [hash, setHash] = useState(window.location.hash)
+  useEffect(() => {
+    const update = () => setHash(window.location.hash)
+    window.addEventListener("hashchange", update)
+    return () => window.removeEventListener("hashchange", update)
+  }, [])
+  const target = query.get("target")
+  const duplicate = query.getAll("target").length > 1
+  query.delete("target")
   const setup = encodeURIComponent(query.get("setup") ?? "")
   const passage = encodeURIComponent(query.get("passage") ?? "")
   const ordinary = query.has("passage")
     ? `/api/discovery/${setup}?revision=${encodeURIComponent(revision)}&passage=${passage}`
-    : `/api/source-reader/${encodeURIComponent(revision)}${window.location.search}`
+    : `/api/source-reader/${encodeURIComponent(revision)}?${query}`
   const path = query.has("anchor")
     ? `/api/checked-summaries/${encodeURIComponent(revision)}/${setup}${window.location.search}`
     : ordinary
@@ -91,17 +105,22 @@ function SourceReader({ revision }: { readonly revision: string }): ReactElement
     image,
     expected,
   )
-  useEffect(() => {
-    if (state.kind !== "ready") return
-    const resource = state.value.normalization.resources[state.value.chapter]
-    const linked =
-      resource?.status === "included"
-        ? resource.blocks.find((block) => block.id === window.location.hash.slice(1))
-        : undefined
-    const target = state.value.span?.blockId ?? linked?.id ?? "chapter-title"
-    document.getElementById(target)?.focus()
-    document.getElementById(target)?.querySelector("mark")?.scrollIntoView({ block: "center" })
-  }, [state])
+  const ready = state.kind === "ready" ? state.value : null
+  const unit = ready?.normalization.resources[ready.chapter]
+  const skip = hash === "#reading" || hash === "#desk-title"
+  const overview = hash === "#source-overview"
+  const fragment = skip || overview ? "" : hash.slice(1)
+  const linked = unit?.status === "included" && unit.blocks.find((b) => b.id === fragment)
+  const invalid =
+    duplicate ||
+    (target !== null && (!target || target !== fragment)) ||
+    (fragment && (!linked || (ready?.span && ready.span.blockId !== fragment))) ||
+    (ready &&
+      (ready.normalization.id !== revision ||
+        ready.normalization.editionId !== ready.edition.id ||
+        ready.normalization.editionHash !== ready.edition.originalHash))
+  const id = overview ? "source-overview" : (ready?.span?.blockId ?? (fragment || "chapter-title"))
+  useReaderFocus(ready && !invalid && !skip ? id : undefined, Boolean(fragment || ready?.span))
   if (state.kind === "loading")
     return (
       <p className="workspace-loading" role="status">
@@ -126,6 +145,7 @@ function SourceReader({ revision }: { readonly revision: string }): ReactElement
     if (state.status === 404) return <MissingSource />
     return <p role="alert">{t("source.reader.error")}</p>
   }
+  if (invalid) return <MissingSource />
   const { edition, normalization, chapter, span } = state.value
   const resource = normalization.resources[chapter]
   const included = normalization.resources.filter((item) => item.status === "included")
@@ -155,30 +175,20 @@ function SourceReader({ revision }: { readonly revision: string }): ReactElement
       </p>
       <SourceDetails edition={edition} normalization={normalization} />
       <div className="reader">
-        <nav aria-label={t("source.reader.chapters")}>
-          <h2>{t("source.reader.contents")}</h2>
-          <ol>
-            {normalization.resources.map((item, index) => (
-              <li key={item.path}>
-                <a
-                  href={`${base}?chapter=${index}${link ? `&${link}&returnImage=${occurrence}` : ""}`}
-                  aria-current={index === chapter ? "page" : undefined}
-                >
-                  {t("source.reader.chapter", { n: index + 1 })}
-                </a>
-                <small>
-                  {item.path} · {item.role}
-                  {item.status === "excluded" ? ` · ${t("source.reader.excludedSuffix")}` : ""}
-                </small>
-              </li>
-            ))}
-          </ol>
-        </nav>
+        <SourceOverview
+          source={normalization}
+          chapter={chapter}
+          legacy={!edition.format}
+          suffix={link ? `&${link}&returnImage=${occurrence}` : `&lang=${locale}`}
+        />
         <article aria-labelledby="chapter-title">
           <h2 id="chapter-title" tabIndex={-1}>
-            {t("source.reader.chapter", { n: chapter + 1 })}
+            {t(edition.format ? "source.reader.unit" : "source.reader.chapter", { n: chapter + 1 })}
           </h2>
           <p className="metadata">{resource?.path}</p>
+          <a href={`${base}?chapter=${chapter}&lang=${locale}#source-overview`}>
+            {locale === "ja" ? "原文の概要に戻る" : "Return to overview"}
+          </a>
           {returning && link && !image && (
             <p>
               <a href={`${base}?${link}&image=${returning}`}>

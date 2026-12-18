@@ -87,7 +87,7 @@ export function savedReading(
         notes: map ? [...new Set(chapterFindings(map).map((f) => f.text))] : [],
       }
     })
-    const totals = readingProgress(source, { parts })
+    const totals = readingProgress(source, { parts }, setup.analysis.scope.selected)
     if (!totals) return null
     return {
       measured,
@@ -107,7 +107,9 @@ export function savedReading(
 }
 
 type Attempts = readonly Pick<ExternalAttempt, "state">[]
-type PrimaryPart = WholeBookPreparation["parts"][number] & { readonly attempts: Attempts }
+type PrimaryPart = Pick<WholeBookPreparation["parts"][number], "ranges" | "status"> & {
+  readonly attempts: Attempts
+}
 
 function dispatched(attempts: Attempts) {
   return attempts.some((attempt) => attempt.state !== "prepared")
@@ -128,12 +130,15 @@ export function primaryStatus(
 export function readingProgress(
   source: NormalizationRevision,
   book: { readonly parts: readonly PrimaryPart[] },
+  selected?: StudySetupRevision["analysis"]["scope"]["selected"],
 ) {
-  const blocks = source.resources.flatMap((resource) =>
+  const extracted = source.resources.flatMap((resource) =>
     resource.status === "included"
       ? resource.blocks.filter((b) => b.text.length).map((b) => ({ ...b, path: resource.path }))
       : [],
   )
+  const reviewed = new Set(selected?.flatMap((item) => item.blockIds))
+  const blocks = selected ? extracted.filter((block) => reviewed.has(block.id)) : extracted
   const counts = { complete: 0, transmitted: 0, uncertain: 0, unsent: 0, pending: 0, failed: 0 }
   let index = 0
   let cursor = 0
@@ -163,7 +168,10 @@ export function readingProgress(
   }
   if (!blocks.length || index !== blocks.length) return null
   return {
+    extraction: source.coverage,
+    recovered: extracted.reduce((total, block) => total + block.text.length, 0),
     included: blocks.reduce((total, block) => total + block.text.length, 0),
+    planned: Object.values(counts).reduce((total, count) => total + count, 0),
     processed: counts.complete,
     transmitted,
     uncertain: counts.uncertain,
