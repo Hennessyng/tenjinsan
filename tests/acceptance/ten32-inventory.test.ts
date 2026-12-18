@@ -16,6 +16,7 @@ import { importBook } from "./ten28-book.ts"
 import { corpus, extract, formats, render } from "./ten29/corpus-support.ts"
 import inventory from "./ten29/inventory.json"
 import { persistedSource } from "./ten29/persisted-source.ts"
+import { checkRemaining } from "./ten32-remaining.ts"
 import { discoveryApp } from "./ten38-library.ts"
 
 afterEach(() => {
@@ -206,6 +207,7 @@ it.each(formats)("keeps the missing middle visible before planning %s", async (f
   expect(remaining.join(" ").replace(/\s+/gu, " ").trim()).toBe(
     inventory.reversal.filter((_, i) => i !== 1).join(" "),
   )
+  checkRemaining(normalization, format)
   expect(normalization.coverage).toBe("partial")
   expect(normalization.omissions).toMatchObject([{ reason: "missing-content" }])
 })

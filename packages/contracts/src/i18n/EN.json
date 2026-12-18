@@ -233,6 +233,7 @@
   "source.reader.chapters": "Chapters",
   "source.reader.contents": "Contents",
   "source.reader.chapter": "Chapter {n}",
+  "source.reader.unit": "Source unit {n}",
   "source.reader.excludedSuffix": "excluded",
   "source.reader.resourceExcluded": "This resource was excluded: {reason}. No source text is available.",
   "source.reader.reasonUnavailable": "unavailable",

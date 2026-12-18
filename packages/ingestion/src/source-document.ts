@@ -57,11 +57,13 @@ export async function measureSourceDocument(file: FileHandle, input: unknown) {
   }
   const originalHash = Digest.parse(hash.digest("hex"))
   let spineHash: BookEdition["epubSpineHash"]
+  let spineOrder: readonly string[] | undefined
   let normalized: ExtractedDocument
   switch (options.format) {
     case "epub": {
       const epub = await normalizeEpub(file)
       spineHash = epubSpineHash(originalHash, epub.inventory)
+      spineOrder = epub.spineOrder
       normalized = epub
       break
     }
@@ -102,17 +104,6 @@ export async function measureSourceDocument(file: FileHandle, input: unknown) {
   )
   const losses = inventoryLosses(normalized, options.format)
   omissions.push(...losses)
-  const id = createHash("sha256")
-    .update(
-      JSON.stringify([
-        originalHash,
-        options.parserVersion,
-        options.normalizerVersion,
-        normalized.assets?.length ? "inventory-5-unique" : "inventory-1",
-        ...(losses.length ? ["inventory-loss-2", losses] : []),
-      ]),
-    )
-    .digest("hex")
   const pageLabels = new Map(
     normalized.pages.map((page) => [JSON.stringify([page.path, page.fragment]), page.label]),
   )
@@ -176,7 +167,7 @@ export async function measureSourceDocument(file: FileHandle, input: unknown) {
                       ]),
                     }),
                     text: chunk.text,
-                    ...(block.heading ? { heading: block.heading } : {}),
+                    ...(block.heading && !chunk.offset ? { heading: block.heading } : {}),
                     ...(block.structure ? { structure: block.structure } : {}),
                     ...(locator ? { locator } : {}),
                     ...(block.fragment ? { originalFragment: block.fragment } : {}),
@@ -197,6 +188,27 @@ export async function measureSourceDocument(file: FileHandle, input: unknown) {
         reason: skipped.reason,
       })
   }
+  const originalPaths = spineOrder ?? normalized.originals.map(({ path }) => path)
+  const displaced = originalPaths.some((path, i) => resources[i]?.path !== path)
+  if (displaced) {
+    const order = new Map(originalPaths.map((path, i) => [path, i]))
+    const last = order.size
+    resources.sort((a, b) => (order.get(a.path) ?? last) - (order.get(b.path) ?? last))
+  }
+  const id = createHash("sha256")
+    .update(
+      JSON.stringify([
+        originalHash,
+        options.parserVersion,
+        options.normalizerVersion,
+        "ordered-inventory-1",
+        normalized.coverage,
+        omissions,
+        resources,
+        normalized.assets,
+      ]),
+    )
+    .digest("hex")
   const normalization = NormalizationRevision.parse({
     id: `normalization-${id}`,
     editionId: edition.id,

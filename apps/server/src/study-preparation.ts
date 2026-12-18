@@ -67,7 +67,7 @@ export async function preparationReview(
     ...(options.bookMapCapacity ? { capacity: options.bookMapCapacity } : {}),
   })
   const local = prepareBookMapScope(setup, normalization)
-  const inventory = preparationInventory(normalization, result)
+  const inventory = preparationInventory(normalization, result, setup.analysis.scope.selected)
   if (!inventory) return null
   return PreparationReview.parse({
     measured: result.kind === "ready" ? measuredReading(setup, normalization, result) : undefined,
@@ -177,7 +177,10 @@ export async function preflightStudyDecision(
   }
   switch (scope.kind) {
     case "ready":
-      if (whole && !preparationInventory(input.normalization, scope))
+      if (
+        whole &&
+        !preparationInventory(input.normalization, scope, input.setup.analysis.scope.selected)
+      )
         return context.json({ error: "inventory-unavailable", transmission: "not-sent" }, 409)
       return undefined
     case "limited": {

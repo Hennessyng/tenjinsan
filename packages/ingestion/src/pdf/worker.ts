@@ -4,11 +4,12 @@ import { z } from "zod"
 import { DOCUMENT_LIMITS } from "../document-policy.ts"
 import { isPdfMemoryFailure } from "./memory.ts"
 import { extractPage } from "./page.ts"
-import { pageOmission } from "./result.ts"
+import { pageDigest, pageOmission } from "./result.ts"
 import { loadPdfRuntime } from "./runtime.ts"
 
 const bounded = (maximum: number) => z.number().int().positive().max(maximum)
 const Limits = z.strictObject({
+  inventory: z.literal(true).optional(),
   bytes: bounded(DOCUMENT_LIMITS.pdf.bytes),
   pages: bounded(DOCUMENT_LIMITS.pdf.pages),
   characters: bounded(DOCUMENT_LIMITS.pdf.characters),
@@ -36,7 +37,8 @@ export async function runPdfWorker(
   let declaredPages = 0,
     visitedPages = 0
   let outcome: PdfWorkerMetrics["outcome"] = "failed"
-  const pages: string[] = []
+  const pages: { readonly page: number; readonly text: string }[] = []
+  const originals: string[] = []
   const omissions: ReturnType<typeof pageOmission>[] = []
   const budget = {
     maximumTargetsPerPage: 256,
@@ -97,7 +99,8 @@ export async function runPdfWorker(
       visitedPages = index + 1
       const page = runtime.fn.FPDF_LoadPage(document, index)
       if (page === NULL_PTR) {
-        pages.push("")
+        originals[index] = pageDigest("")
+        pages.push({ page: index + 1, text: "" })
         omissions.push(pageOmission(index + 1, "invalid-page"))
         continue
       }
@@ -118,7 +121,8 @@ export async function runPdfWorker(
         const text = reason ? "" : result.text
         characters += text.length
         if (characters > limits.characters) throw new RangeError("limit-exceeded")
-        pages.push(text)
+        originals[index] = pageDigest(reason ? "" : result.segments.map((s) => s.text).join(""))
+        pages.push({ page: index + 1, text })
         if (reason)
           omissions.push(
             pageOmission(
@@ -129,14 +133,20 @@ export async function runPdfWorker(
           )
       } catch (error) {
         if (error instanceof TypeError) {
-          pages.push("")
+          originals[index] = pageDigest("")
+          pages.push({ page: index + 1, text: "" })
           omissions.push(pageOmission(index + 1, error.message))
         } else throw error
       } finally {
         runtime.fn.FPDF_ClosePage(page)
       }
     }
-    respond({ pages, ...(omissions.length ? { omissions } : {}) })
+    respond({
+      ...(limits.inventory
+        ? { pages, originals, declaredPages }
+        : { pages: pages.map((p) => p.text) }),
+      ...(omissions.length ? { omissions } : {}),
+    })
   } catch (error) {
     if (isPdfMemoryFailure(error)) respond({ error: "limit-exceeded" })
     else if (error instanceof TypeError) respond({ error: "invalid-pdf" })

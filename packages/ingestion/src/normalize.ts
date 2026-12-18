@@ -128,6 +128,7 @@ async function readEpub(file: FileHandle, files: Map<string, Uint8Array>) {
     skipped,
     coverage,
     inventory,
+    spineOrder: spineItems.map(({ item }) => item.path),
     originals,
     assets,
     imageCounts: accounting(),

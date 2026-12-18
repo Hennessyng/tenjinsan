@@ -8,7 +8,7 @@ export type PdfProcessLimits = { readonly [Key in keyof typeof DOCUMENT_LIMITS.p
 export async function runPdfProcess(
   bytes: Buffer,
   worker: URL,
-  limits: PdfProcessLimits = DOCUMENT_LIMITS.pdf,
+  limits: PdfProcessLimits & { readonly inventory?: true } = DOCUMENT_LIMITS.pdf,
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const child = execFile(
