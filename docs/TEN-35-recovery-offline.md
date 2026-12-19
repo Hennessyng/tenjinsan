@@ -1,6 +1,9 @@
 # TEN-35 · Early capability decision and final sizing — offline only
 
-**Blocked before probe. Authorized live attempts: 0.** This is a proposed
+**Live launch on hold.** The [revised one-turn observation](TEN-35-bounded-test-proposal.md)
+supersedes the early two-call proposal below. Only that fixed synthetic test
+waives exact metering; its check is local. No recovery or downstream authority.
+The remainder records the original offline evidence and a proposed
 new-work policy, not an implementation, permission, or change to TEN-26.
 See [the current connection rules](LOCAL-SUBSCRIPTIONS.md) and the
 [separate bounded synthetic test proposal](TEN-35-bounded-test-proposal.md).
@@ -36,19 +39,72 @@ retain notes only in prior Setup history and require fresh Setup. Hosted
 recovery is read-only. Archive 13 preserves history, not authority. These
 controls do not produce an independently checked, accepted representation.
 
-`tests/acceptance/ten35-sizing.test.ts` adds a hypothetical base64 PNG item
-to a local text input in a fixture-only JSON-RPC frame including model, prompt,
-schema and newline. No image enters a text field. Current input remains text only.
+## Installed build: stable schema only (2026-12-17)
 
-| Synthetic PNG | Raw bytes | Encoded | Frame | Versus 32,000 bytes |
-|---|---:|---:|---:|---|
-| 8 × 8 | 140 | 188 | 511 | Below; still unsupported |
-| 160 × 160 | 25,828 | 34,440 | 34,763 | Over by 2,763 |
+The launcher timed out. With an isolated empty home and environment, the
+native Darwin arm64 executable reported `codex-cli 0.162.1` via `--version`.
+`app-server generate-json-schema --out stable` succeeded despite an alias
+warning. This identifies the inspected executable, **not** the binary selected
+by the application or a working provider route. No turn or account query ran.
 
-The 323-byte framing overhead applies only to these examples. Actual transport,
-image accounting, output limits and live support are unknown. Require independently
-reviewed evidence for route/model/build, serializer, counter, pixel limits,
-certificate expiry and invalidation on change before proposing real admission.
+| Offline artifact | SHA-256 |
+|---|---|
+| Native executable (inspection record) | `74c6a6d263f40d65f99c27a815275f5b4ed0bcc2baecc396b4cf3255498bdfc0` |
+| `stable/v2/TurnStartParams.json` | `583aff13e7a2da43fbb0150e0edc3c73171f374f0aa745dddba256166988a005` |
+| `stable/ClientRequest.json` | `f75203a3d8fbe013035377ccb976103721abf46d4b267fb7b5b35f351ab4f399` |
+
+- **Input.** `ClientRequest.json:7631–7645` maps `turn/start` to `TurnStartParams`.
+  The latter requires `threadId` and an `input` array of `UserInput` items
+  (806–811, 904–907). `type: "image"` requires a string `url` or `fileId`
+  (`anyOf`, not exclusive); `type: "localImage"` requires a string `path`.
+  Both allow optional `detail`: null (default), `auto`, `low`, `high` or
+  `original` (262–270, 574–656). Neither declares a raw byte field. A string
+  constraint does not demonstrate data-URI handling or inline delivery. These
+  references are not substitutes for the reviewed inline bytes required here.
+- **Counting.** The stable client requests showed no method to count exact
+  input tokens before dispatch. `account/usage/read` accepts an optional `threadId`
+  for estimated thread usage rather than account activity, not a proposed turn
+  (`v2/NullableGetAccountTokenUsageParams.json:12–23`). `account/rateLimits/read`
+  is not a token meter. `thread/tokenUsage/updated` reports last and total
+  usage with a nullable context window (`ServerNotification.json:7426`,
+  `v2/ThreadTokenUsageUpdatedNotification.json:4–44`). None proves future fit.
+- **Output.** `TurnStartParams.json:819–821` describes `outputSchema` as a
+  constraint on the final message. The declared turn parameters expose no
+  hard output-token ceiling. Reported output tokens do not enforce one.
+  The schema alone establishes neither downstream serialization nor capacity.
+
+## What the offline measurements count
+
+From the repository root, with the installed project dependencies and Node 24.19.0:
+
+```sh
+node --experimental-transform-types tests/diagnostics/ten35/measure.ts
+```
+
+The [worksheet](../tests/diagnostics/ten35/measure.ts) needs no input. It adds
+one inline base64 PNG item to the [local text input](../packages/contracts/src/local-wire.ts#L23-L46)
+in a hypothetical JSON-RPC request. Each total includes method, ID, model,
+instruction, schema, JSON escaping and final newline, measured in UTF-8 bytes.
+The second request carries the same original and a separate invented candidate
+object, not an observed response. No file reference, URL or upload is involved.
+
+| Synthetic PNG | Raw → base64 bytes | Interpret | Check | Excess over 32,000 (each) |
+|---|---:|---:|---:|---:|
+| 64 pixels (8 × 8) | 140 → 188 | 511 | 632 | 0 / 0, still unsupported |
+| 25,600 pixels (160 × 160) | 25,828 → 34,440 | 34,763 | 34,884 | 2,763 / 2,884 |
+
+Add 323 bytes to base64 for interpretation; add 415 plus 29 candidate bytes
+for checking. These are complete **fixture** frames only. The [managed turn](../packages/providers/src/local-codex-dispatch.ts#L89)
+includes a thread ID; the [legacy estimate](../packages/providers/src/local-tool-request.ts#L6-L34)
+adds 2,048 bytes to serialized tool input. Neither that pad nor the fixture
+measures the transformed provider request. Image and text token counts, actual
+output, reasoning, protocol, pixel limits, context and quota remain unknown.
+
+Do not combine these numbers with the [diagram rehearsal](../tests/diagnostics/ten35/README.md):
+its 256 × 160 one-bit PNG and [stage JSON](../tests/diagnostics/ten35/frames.ts#L23-L33)
+produce 8,062 / 8,257 bytes, not these RPCs. Its visible example key is not the
+independently sealed variant in the alternative proposal. That proposal's
+exception for unknowns is neither adopted here nor sufficient for strict Send.
 
 ## Proposed early proof: synthetic only, not executable today
 
@@ -153,3 +209,88 @@ The file contains synthetic replies, not just hashes. Never use private inputs,
 copy it into a library backup or treat it as a live ledger. Discard with the
 fixture. Production cancellation, consent and atomic shared reservation remain
 separate requirements.
+
+### Growth and cumulative accounting
+
+The [scenario tests](../tests/diagnostics/ten35-measure.test.ts) compare independent
+snapshots, not successive purchases. Each starts with five charged attempts:
+one probe, one interpretation, one validation, one other and one uncertain.
+The shared cap of 60 is already tighter than 64. Both ledgers count the same
+five prior attempts here, so subtracting other shared holds and then prior use
+from 60 gives the smaller remaining allowance. This shortcut does not apply
+when ledgers cover different attempts; calculate each separately. No retry credit. With no
+grouping and one finding batch, five windows mean five maps, one synthesis,
+five omission checks and six finding checks. Seven later calls include one
+ID-only adaptation and one section. Each remaining call has one repair slot.
+
+| Snapshot | Other holds | Remaining | Reserved | Shortfall |
+|---|---:|---:|---:|---:|
+| Completed recovery, one section | 3 | 52 | 48 | 0 |
+| Second section | 3 | 52 | 54 | 2 |
+| New revision: sixth window and one new image/check pair | 3 | 52 | 58 | 6 |
+| Competing commitments only | 8 | 47 | 48 | 1 |
+
+The [historical formula](../packages/generation/src/whole-book-budget.ts#L22-L31)
+at one batch gives `2 × (2 × 15 + 1 + 16) + 12 = 106`. The 15-window input
+is historical, not re-extracted. Neither a zero scenario shortfall nor this
+lower bound measures the final book. Actual repair frames, accepted recovery,
+current balances and separate local extraction/index/search resource use are absent.
+
+## Decision and coverage gaps
+
+**Early only (F5/F9).** The proposal above requires a new image-only authorization
+category for interpretation and a separate image-plus-candidate category for
+validation. No reading permission. Do not implement either against the current
+[capacity gate](../packages/providers/src/request-capacity.ts#L5-L68): it requires
+`synthetic-offline / legacy-tool-input-pad-1 / unverified`. There is no signed
+issuer, expiry or real scope there. A model listing, short success, post-turn
+usage or generic tokenizer cannot supply those facts. Reject unknown meters;
+do not relabel evidence. Require independently verified inline transport and
+new serializer/counter bindings before any separately consented proof attempt.
+
+**Final only (F1/F3/F8).** After independently accepted recovery, freeze the same
+edition, ordered original spans, accepted representations and revision digests.
+Review original text, recovered text and selected derived context as distinct
+categories, excluding images. Require a fresh signed record with the early
+binding fields, now scoped to this plan and its exact categories, expiring on
+completion, stated expiry, revocation or any change, whichever comes first.
+Bind every stage and repair to the same reviewed version set on server and worker.
+Recompute all stages above, including grouped parents, all selected checks and
+later work. For **each** applicable ledger compare prior charges + disjoint
+holds + remaining reservations against its own limit. Unknown or insufficient
+means stop. Present any necessary replacement limits as exact old/new values
+with affected ledgers and evidence for separate approval, implementation and
+verification before a new Send. There is no defensible replacement number or
+verified route binding for the build, protocol, meter or certificate. A declined or pending
+decision keeps all limits and grants unchanged. No substitute book, reduced
+verification, human replacement text, fallback route or cost/time guarantee.
+
+**What the ordinary paths demonstrate (F2/F4/F6/F7):**
+
+- [Server Send](../apps/server/src/whole-book-capacity.integration.test.ts) without
+  injected evidence returns `capacity-unknown` and unsent ranges before a grant,
+  job or attempt. [Browser evidence](../apps/worker/tests/ten35-boundaries.integration.test.ts)
+  fails the [strict decision shape](../apps/server/src/study-setup-decision.ts#L17-L20).
+- [Normal entry points](../apps/worker/tests/normal-entrypoints.integration.test.ts)
+  accept a trusted **injected synthetic** fixture through seven scripted text
+  turns to interview, not the final journey. They refuse missing or foreign-model
+  worker evidence. The [reopen tests](../apps/worker/tests/ten35-boundaries.integration.test.ts#L48-L101)
+  preserve completed jobs and reject a
+  different provider, destination or capacity ID, empty evidence or zero output
+  limit before dispatch. A same-ID counter reporting context exhaustion stops
+  with `capacity-limit`. This is remeasurement, **not** proof of meter identity:
+  [ID comparison](../packages/providers/src/inference-policy.ts#L43-L54) cannot
+  authenticate a permissive replacement, forged provenance or expired certificate.
+- [Downstream overflow](../apps/worker/tests/adaptive-plan-downstream-overflow.test.ts)
+  and [shared-budget concurrency](../packages/storage/tests/shared-budget-concurrency.integration.test.ts)
+  exercise existing controls separately. They do not prove a combined recovery
+  ledger. Require atomic current-balance checks and unique reservation identity
+  before each dispatch, including after restart. Reuse completed receipts only;
+  retain unknown charges pending explicit eligible retry or stop. Pause on
+  growth, missing terminal/usage, expiry, cancellation, quota loss or revocation.
+  A revised source requires fresh review, not edits to a signed plan.
+
+Still required: under separately approved new policy, demonstrate real signed
+positive and forged, expired, changed-meter and cross-version negative controls
+on both paths, plus independently reviewed exact-route evidence and positive
+same-book completion. This investigation does not release those obligations.
