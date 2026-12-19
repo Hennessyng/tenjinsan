@@ -12,6 +12,7 @@ import { captionSpan, previewCaption } from "./epub-caption.ts"
 import { localComparison } from "./local-comparison.ts"
 import { attemptsOcr, previewAction, recognizePreview } from "./local-ocr.ts"
 import type { AppEnvironment } from "./middleware/access.ts"
+import { localRecovery } from "./recovery-preflight.ts"
 import { setupReviewUrl } from "./setup-review-url.ts"
 import type { createSetupContext } from "./study-setup-context.ts"
 import type { savedSetupDecision } from "./study-setup-send.ts"
@@ -20,9 +21,7 @@ type SetupReaders = Pick<
   ReturnType<typeof createSetupContext>,
   "owned" | "available" | "unavailable" | "choices" | "local" | "access"
 > & {
-  readonly knowledge: Storage["knowledge"] | undefined
-  readonly blobs: Storage["blobs"] | undefined
-  readonly commitments: Storage["fullBookConsent"] | undefined
+  readonly storage: Storage | undefined
   readonly savedDecision: (
     setup: StudySetupRevision,
     grantId: string,
@@ -41,6 +40,7 @@ export function configureSetupReadApi(
 ): void {
   const { owned, available, access, unavailable, choices, savedDecision, preparation, local } =
     readers
+  const { knowledge, blobs, fullBookConsent } = readers.storage ?? {}
   app.get("/sources/:revision/setup", async (context) => {
     const locale = context.req.query("lang") === "ja" ? "ja" : "en"
     const source = owned(context)
@@ -73,8 +73,7 @@ export function configureSetupReadApi(
       sources.getLatestSetup(source.study.id)?.id !== setup.id
     )
       return context.html(unavailable(revision, locale), 409)
-    if (readers.knowledge?.pending(setup.id))
-      return context.html(unavailable(revision, locale), 409)
+    if (knowledge?.pending(setup.id)) return context.html(unavailable(revision, locale), 409)
     const grant = sources.getGrant(`grant-${setup.id}`)
     if (grant?.kind === "active")
       return context.redirect(`/jobs?setup=${encodeURIComponent(setup.id)}`, 303)
@@ -104,7 +103,7 @@ export function configureSetupReadApi(
           normalization: source.normalization,
           comparison: localComparison(
             source.normalization,
-            readers.commitments?.planning(context.get("ownerId"), source.normalization.editionHash),
+            fullBookConsent?.planning(context.get("ownerId"), source.normalization.editionHash),
           ),
           choices: await choices(context.get("ownerId"), context),
           deployment: local(context) ? "local" : "hosted",
@@ -131,7 +130,7 @@ export function configureSetupReadApi(
       const asset = source?.assets?.[preview.data.order - 1]
       const edition = sources.getEdition(setup.editionId)
       const refusal = () => {
-        const state = readers.knowledge?.status(context.get("ownerId"), setup.id)
+        const state = knowledge?.status(context.get("ownerId"), setup.id)
         if (!state) return context.json({ error: "preview-unavailable" }, 409)
         if (state.busy) return context.json({ error: "preview-busy" }, 503)
         if (
@@ -150,14 +149,14 @@ export function configureSetupReadApi(
         asset?.state === "unreviewed" &&
         edition?.format === "epub" &&
         edition.originalHash === source.editionHash &&
-        readers.blobs
+        blobs
       ) {
         const initial = refusal()
         if (initial) return initial
         const chapter = source.resources.findIndex((r) => r.path === asset.resource)
         const resource = source.resources[chapter]
         const image = await previewEpubImage(
-          readers.blobs.pathFor(source.editionHash),
+          blobs.pathFor(source.editionHash),
           source.editionHash,
           asset,
         )
@@ -192,7 +191,7 @@ export function configureSetupReadApi(
       }
       return context.json({ error: "preview-unavailable" }, 409)
     }
-    const result = readers.knowledge?.local(context.get("ownerId"), setup.id, body)
+    const result = localRecovery(readers.storage, { owner: context.get("ownerId"), setup }, body)
     return result ? context.json(result) : context.json({ error: "recovery-unavailable" }, 409)
   })
   app.get("/api/study-setup/:revision/:setup", async (context) => {
@@ -213,11 +212,11 @@ export function configureSetupReadApi(
       return context.json({ error: "Setup unavailable" }, 409)
     const recovery =
       source.normalization.assets?.length && local(context)
-        ? readers.knowledge?.status(context.get("ownerId"), setup.id)
+        ? knowledge?.status(context.get("ownerId"), setup.id)
         : undefined
     if (recovery === null) return context.json({ error: "recovery-unavailable" }, 409)
     if (recovery && recovery.state !== "open") return context.json({ recovery })
-    if (readers.knowledge?.pending(setup.id))
+    if (knowledge?.pending(setup.id))
       return context.json(
         { error: local(context) ? "recovery-paused" : "recovery-local-required" },
         409,
@@ -233,7 +232,7 @@ export function configureSetupReadApi(
       recovery,
       comparison: localComparison(
         source.normalization,
-        readers.commitments?.planning(context.get("ownerId"), source.normalization.editionHash),
+        fullBookConsent?.planning(context.get("ownerId"), source.normalization.editionHash),
         setup,
       ),
       reviewUrl: setupReviewUrl(setup),

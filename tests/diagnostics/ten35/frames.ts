@@ -9,6 +9,9 @@ const reading = z.strictObject({
   uncertain: z.boolean(),
 })
 const check = reading.extend({ verdict: z.enum(["match", "mismatch", "uncertain"]) })
+export const outputSchema = z.toJSONSchema(
+  reading.extend({ arrows: z.array(z.array(label).length(2)).max(12) }),
+)
 export type Reading = z.infer<typeof reading>
 export type Check = z.infer<typeof check>
 export type Stage = "interpret" | "check"

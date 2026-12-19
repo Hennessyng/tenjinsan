@@ -1,46 +1,10 @@
-import { crc32, deflateSync } from "node:zlib"
-import { localToolInput } from "@reading-studio/contracts"
 import { MAX_PROVIDER_REQUEST_BYTES } from "@reading-studio/providers"
 import { expect, it } from "vitest"
 import { sizeJourney } from "../../packages/generation/src/journey-sizing.ts"
-
-function chunk(name: string, data: Buffer) {
-  const length = Buffer.alloc(4)
-  length.writeUInt32BE(data.length)
-  const body = Buffer.concat([Buffer.from(name), data])
-  const checksum = Buffer.alloc(4)
-  checksum.writeUInt32BE(crc32(body))
-  return Buffer.concat([length, body, checksum])
-}
-
-function syntheticPng(side: number) {
-  const header = Buffer.alloc(13)
-  header.writeUInt32BE(side)
-  header.writeUInt32BE(side, 4)
-  header[8] = 8
-  const rows = Buffer.alloc((side + 1) * side)
-  for (let i = 0; i < rows.length; i++) if (i % (side + 1)) rows[i] = i % 256
-  return Buffer.concat([
-    Buffer.from("89504e470d0a1a0a", "hex"),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(rows, { level: 0 })),
-    chunk("IEND", Buffer.alloc(0)),
-  ])
-}
+import { patchFrame } from "../diagnostics/ten35/measure.ts"
 
 for (const side of [8, 160]) {
-  const png = syntheticPng(side)
-  const request = localToolInput("chatgpt-subscription", {
-    model: "synthetic-only",
-    prompt: "Synthetic grayscale patch. 検査",
-    schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
-  })
-  const input = request.input
-  if (!input) throw new TypeError("Expected local input")
-  const image = { type: "fixture-png", bytes: png.toString("base64") }
-  const params = { ...request, input: [...input, image] }
-  const frame = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "fixture/interpret", params })
-  const measured = Buffer.byteLength(`${frame}\n`)
+  const { png, input, image, measured } = patchFrame(side)
 
   const sizes = [png.length, image.bytes.length, measured].join("/")
   it(`measures ${side}px: raw/encoded/frame bytes ${sizes} without dispatch`, () => {

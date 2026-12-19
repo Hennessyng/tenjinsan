@@ -12,15 +12,20 @@ function chunk(name: string, data: Buffer) {
   return Buffer.concat([size, body, checksum])
 }
 
-export function diagram() {
+export function diagram(depth: 1 | 8 = 1) {
   const header = Buffer.alloc(13)
   header.writeUInt32BE(256)
   header.writeUInt32BE(160, 4)
-  header[8] = 1
-  const pixels = Buffer.alloc(160 * 33, 255)
-  for (let y = 0; y < 160; y++) pixels[y * 33] = 0
+  header[8] = depth
+  const stride = 32 * depth + 1
+  const pixels = Buffer.alloc(160 * stride, 255)
+  for (let y = 0; y < 160; y++) pixels[y * stride] = 0
   function ink(x: number, y: number) {
-    const slot = y * 33 + 1 + (x >> 3)
+    if (depth === 8) {
+      pixels[y * stride + 1 + x] = 0
+      return
+    }
+    const slot = y * stride + 1 + (x >> 3)
     pixels[slot] = pixels.readUInt8(slot) & ~(128 >> (x % 8))
   }
   const glyphs = {
@@ -61,7 +66,33 @@ export function diagram() {
   return Buffer.concat([
     Buffer.from("89504e470d0a1a0a", "hex"),
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(pixels, { level: 0 })),
+    chunk("IDAT", depth === 1 ? deflateSync(pixels, { level: 0 }) : deflateSync(pixels)),
+    chunk("IEND", Buffer.alloc(0)),
+  ])
+}
+
+export function shapes() {
+  const width = 640
+  const height = 320
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width)
+  header.writeUInt32BE(height, 4)
+  header[8] = 8
+  header[9] = 2
+  const stride = width * 3 + 1
+  const pixels = Buffer.alloc(height * stride, 255)
+  for (let y = 0; y < height; y++) {
+    pixels[y * stride] = 0
+    for (let x = 0; x < width; x++) {
+      const offset = y * stride + 1 + 3 * x
+      if ((x - 160) ** 2 + (y - 160) ** 2 <= 100 ** 2) pixels.writeUIntBE(0xef2020, offset, 3)
+      if (x >= 380 && x < 580 && y >= 60 && y < 260) pixels.writeUIntBE(0x144fff, offset, 3)
+    }
+  }
+  return Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(pixels)),
     chunk("IEND", Buffer.alloc(0)),
   ])
 }

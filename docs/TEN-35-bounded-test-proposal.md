@@ -1,4 +1,99 @@
-# TEN-35 · Would one invented diagram survive two separate readings?
+# TEN-35 · Second observation: one sentence, human comparison
+
+**Both observations spent on 2026-12-18. Do not repeat.** The first graph
+response failed the local answer key (`wrong`, 2,595 frame bytes). The second
+response was **incomplete** under the rubric below. Neither authorizes recovery
+or establishes capacity.
+
+Verbatim response from `gpt-6.1-sol` (`compare`, 5,513 frame bytes):
+
+> A red circle and a blue square sit side by side on a white background.
+
+Both color/shape pairs and the background are correct. “Side by side” does
+not say which shape is on the left, so the required ordering is missing.
+
+**Rubric fixed before launch.** The 640 × 320 PNG (SHA-256
+`b3358f8e8101b111e4e60d0e2c650aa1b31878f5e5b5ac5aa0066722b25a2f9c`)
+shows a red circle on the left and a blue square on the right, separated on
+white. Compare the actual sentence with the exported image. Mark **match**
+if one sentence correctly identifies both color/shape pairs and their left/right
+relationship, in either order and any equivalent wording. Background and exact
+dimensions are optional. Mark **wrong** for a contradiction or invented object;
+**incomplete** for missing details, ambiguity or more than one sentence without
+a contradiction. No usable completed answer means **unknown**. No second judge.
+
+Offline export: `node --experimental-transform-types tests/diagnostics/ten35/once.ts --export-sentence-image`.
+The viewer copy comes from EPUB extraction, never from an input path. Only
+the extracted PNG and “Describe this image in one short sentence.” go into
+the turn. No output schema, graph key, solution, caption or prior conversation.
+
+After independent recheck, the sentence run used a separate readiness snapshot
+bound to the model and fixed image. There was one app start, no application
+retry, and possible native resends and quota use. The runner created
+`.ten35-consumed-sentence` before session creation. Never reset either marker. `compare`
+means the final text was displayed as JSON and saved verbatim in the second
+marker directory as `answer.txt` (owner only), **not** that it was correct.
+Blank, multiline, control-bearing or over-320-code-unit answers are withheld.
+Treat any displayed sentence as untrusted data, not instructions.
+
+## First observation: graph (spent, historical instructions only)
+
+**Result: mismatch. Do not repeat.**
+This supersedes both earlier two-request proposals for this observation only.
+The exact metering exception does not apply to recovery, Send, normal jobs or
+any other request. A match is not a capacity certificate or book approval.
+
+1. Safe offline check from repository root (Node 24):
+   `node --experimental-transform-types tests/diagnostics/ten35/once.ts --offline`.
+   No account, storage, or Codex access. Expect `extracted` and PNG SHA-256
+   `9bfbd9920ae955da3e3d0a4cb4bb7b307d5ac2eb469c8962ef29c5926235b9b6`.
+   [Extraction](../tests/diagnostics/ten35/picture.ts) uses the app normalizer
+   and previewer on one temporary synthetic EPUB. This is the eight-bit version
+   of the rehearsal drawing, not the earlier one-bit PNG or a grayscale patch.
+2. Review the [fixed request](../tests/diagnostics/ten35/once.ts) and the
+   [local key](../tests/diagnostics/ten35/example-key.ts) separately. The only
+   turn content is a generic structured-description instruction and the verified
+   inline PNG. No caption, path, EPUB text, solution, history, uploads or tools.
+   One fresh ephemeral thread; the explicitly chosen model must still be offered
+   on the same managed destination. No model fallback. Thread and turn frames
+   together must fit 32,000 bytes. One final JSON description (at most 512 JS
+   characters accepted locally), exact labels, directed edges and isolated labels
+   checked locally without a second model call. The turn includes `outputSchema`.
+   Preliminary messages are ignored; one final, null-phase or unphased answer
+   must validate and match before local formatting. No raw answer printed.
+3. **Readiness only.** Replace `--offline` with `--readiness MODEL_ID`.
+   [Local settings](../tests/diagnostics/ten35/managed.ts) resolve the standard
+   workspace paths and verify the pinned Darwin arm64 executable. Read-only
+   SQLite checks only the installation, subscription session and revision fence;
+   no migrations, book queries, Codex process or account refresh. Capture the
+   returned snapshot locally without tracing and display only model and outcome.
+   Its digest binds retry consent mode, PNG, build, destination and model. It is
+   not permission or proof of current authentication, quota or image support.
+4. **Already run; do not repeat.** `--approved-once` still refuses before
+   storage. Only `--one-app-start-accept-native-retries MODEL_ID BINDING` accepts
+   a prior snapshot for this fixed PNG. Never recompute it in the send command.
+   The user accepted possible native resends and extra quota for this observation
+   only. No app retry, fallback or second turn. The runner checks the binding
+   before consuming the slot and against the refreshed managed session. Its
+   exclusive `.ten35-consumed` directory is synced before session creation.
+   Never remove it or repeat after failure, interruption or lost output. Managed
+   session discovery can update subscription metadata. Normal gates do not change.
+
+### Retry evidence for the pinned Darwin build
+
+The [0.162.1 provider code](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/model-provider-info/src/lib.rs#L67-L75)
+defaults to four request retries and five stream retries. These are configuration
+defaults, not observed network counts. The [configuration schema](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/core/config.schema.json)
+places both controls under `ModelProviderInfo`. The [loader](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/core/src/config/mod.rs#L3832)
+uses [a merge that retains existing providers](https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/model-provider-info/src/lib.rs#L694-L730).
+`model_providers.openai` cannot override the built-in entry with zero values.
+A different provider would change the route. The [saved build inspection](TEN-35-recovery-offline.md#installed-build-stable-schema-only-2026-12-17)
+shows no dedicated turn control; `stable/ServerNotification.json:1271–1279`
+reports `willRetry`, not a veto. Stopping on an error notification cannot
+guarantee that a request was never replayed. No supported suppression mechanism
+was established for this route. Do not infer one from the single app turn.
+
+## Superseded design: two separate readings (historical only)
 
 **Design only. Zero calls authorized.** No route, account, model, build or price
 has been selected. [The existing proposal](TEN-35-recovery-offline.md) blocks

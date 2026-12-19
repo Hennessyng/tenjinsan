@@ -34,9 +34,7 @@ export function configureStudySetup(app: Hono<AppEnvironment>, options: SetupDec
   configureSetupDecision(app, options, helpers)
   configureSetupReadApi(app, sources, {
     ...helpers,
-    knowledge: options.storage?.knowledge,
-    blobs: options.storage?.blobs,
-    commitments: options.storage?.fullBookConsent,
+    storage: options.storage,
     savedDecision: (setup, grantId, context) => {
       const saved = savedSetupDecision(options.storage, setup, grantId)
       const refusal = saved.reviewRequired ? null : subscriptionSendRefusal(context, options, setup)

@@ -126,6 +126,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         break
       }
       let message = output
+      const preliminary = ["preamble-null", "preamble-missing"].includes(output.fixtureTransport)
+      if (preliminary) {
+        for (const phase of ["commentary", "partial_answer"]) {
+          notify("item/completed", {
+            threadId: thread,
+            turnId: turn,
+            item: { type: "agentMessage", phase, text: "PRELIMINARY" },
+          })
+        }
+        message = output.answer
+      }
       if (
         output.fixtureTransport === "incomplete" ||
         output.fixtureTransport === "hold-after-item"
@@ -141,7 +152,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           phase:
             output.fixtureTransport === "unsupported-phase"
               ? "PRIVATE_NATIVE_PHASE"
-              : "final_answer",
+              : preliminary
+                ? output.fixtureTransport === "preamble-null"
+                  ? null
+                  : undefined
+                : "final_answer",
           text:
             output.fixtureTransport === "unsupported-phase"
               ? "PRIVATE_NATIVE_TEXT"
